@@ -388,8 +388,13 @@ function openPanel(id){
   return
  }
  if(id==='library'){
-  if(window.innerWidth<=860)$(id).classList.toggle('expanded')
-  else $('chatView')?.classList.toggle('sidebar-collapsed')
+  if(window.innerWidth<=860){
+   $('chatView')?.classList.remove('sidebar-collapsed')
+   $(id).classList.toggle('expanded')
+  }else{
+   $(id).classList.remove('expanded')
+   $('chatView')?.classList.toggle('sidebar-collapsed')
+  }
   return
  }
  $(id).classList.toggle('expanded')
@@ -471,7 +476,8 @@ $('findThread').oninput=async()=>{
  if(id===searchSerial){filterIds=matches;sessionsKey='';renderLibrary()}
 }
 function renderLibrary(){
- const key=JSON.stringify([s.sessions,s.sessionId,archived,filterIds,s.busy])
+ const activeTaskMeta=(s.task&&(!s.task.sessionId||s.task.sessionId===s.sessionId))?[s.task.id,s.task.status,s.task.rounds]:null
+ const key=JSON.stringify([s.sessions,s.sessionId,archived,filterIds,s.busy,activeTaskMeta])
  if(key===sessionsKey)return
  sessionsKey=key
  $('archives').textContent=archived?'返回会话':'归档'
@@ -482,7 +488,18 @@ function renderLibrary(){
  for(const x of rows){
   const b=el('button','','session'+(x.id===s.sessionId?' current':''))
   b.title=x.name
-  b.append(el('span',x.name),el('small',x.turns+' 轮 · '+new Date(x.updated*1000).toLocaleDateString('zh-CN')+(archived?' · 恢复':'')))
+  const isCurrent=x.id===s.sessionId&&s.task&&(!s.task.sessionId||s.task.sessionId===x.id)
+  const tStatus=isCurrent?s.task.status:(x.taskStatus||'')
+  const tRounds=isCurrent?(s.task.rounds||0):(x.taskRounds||0)
+  let turnLabel=x.turns+' 轮'
+  if(tStatus==='执行中'){
+   turnLabel=x.turns?`${x.turns} 轮 · 执行中`:`执行中 · 第 ${tRounds||1} 轮`
+  }else if(tStatus==='已暂停'){
+   turnLabel=x.turns?`${x.turns} 轮 · 暂停中`:`暂停中 · ${tRounds} 轮`
+  }else if(tStatus==='已取消'&&!x.turns){
+   turnLabel=`已取消 · ${tRounds} 轮`
+  }
+  b.append(el('span',x.name),el('small',turnLabel+' · '+new Date(x.updated*1000).toLocaleDateString('zh-CN')+(archived?' · 恢复':'')))
   b.disabled=s.busy
   b.onclick=()=>{libraryAction('open',{id:x.id});$('library').classList.remove('expanded');showContext(false)}
   list.append(b)
@@ -511,26 +528,99 @@ $('backChat').onclick=()=>showContext(false)
 $('compress').onclick=()=>act('compress')
 $('resetSummary').onclick=()=>libraryAction('resetSummary')
 $('preview').onclick=()=>act('preview')
-const rough=t=>Math.ceil(new TextEncoder().encode(t).length/3)
-function contextBadge(){
- const u=s.usage||{},ctx=u.ctx||s.active?.ctx||chosen().ctx
- const retained=s.history.filter((m,i)=>i>=s.compressed*2&&!s.exclude.includes(Math.floor(i/2)))
- const chars=retained.reduce((a,m)=>a+rough(m.content)+8,0)+rough(s.summary+s.memory+s.system+s.rules)
- const n=(s.busy&&u.input?u.input+(u.output||0):chars+rough($('input').value))
- return '上下文 ≈ '+n+' / '+ctx
+const rough=t=>Math.ceil(new TextEncoder().encode(String(t||'')).length/3)
+function computeContextStats(){
+ const u=s.usage||{},ctx=Number(u.ctx||s.active?.ctx||chosen()?.ctx||4096)
+ const agentOn=!!$('agent')?.checked
+ const activeTask=(s.task&&(!s.task.sessionId||s.task.sessionId===s.sessionId))?s.task:null
+ const hist=Array.isArray(s.history)?s.history:[]
+ const lastHist=hist.length?hist[hist.length-1]:null
+ const taskCommitted=!!(activeTask&&lastHist?.role==='assistant'&&lastHist.taskTrace?.taskId===activeTask.id)
+ const isPausedTask=!!(activeTask&&!taskCommitted&&activeTask.status==='已暂停')
+ const isLiveTask=!!(activeTask&&!taskCommitted&&activeTask.status==='执行中')
+ const includeTools=agentOn||isPausedTask||isLiveTask
+ const toolTokens=includeTools?(Number(s.agentToolTokens)>0?Number(s.agentToolTokens):(950+((s.mcp||[]).length)*120)):0
+ const skillChars=(s.skillTrace||[]).reduce((acc,sk)=>acc+rough((sk.name||'')+' '+(sk.reason||''))+16,0)
+ const memTokens=Math.max(rough(s.memory||''),Number(s.memoryTrace?.used||0))
+ const sysTokens=rough((s.summary||'')+(s.system||'')+(s.rules||''))+memTokens+skillChars
+ const retained=hist.filter((m,i)=>i>=(s.compressed||0)*2&&!s.exclude?.includes(Math.floor(i/2)))
+ const histTokens=retained.reduce((a,m)=>a+rough(m.content||'')+8,0)
+ const draftTokens=rough($('input')?.value||'')
+ const idleEstimate=histTokens+sysTokens+toolTokens+draftTokens
+
+ let taskTurnEstimate=0
+ if(activeTask&&!taskCommitted){
+  const startIdx=Number(activeTask.handoffSummary?.throughTurn||0)
+  const activeTurns=(activeTask.turns||[]).slice(startIdx)
+  const turnsTok=activeTurns.reduce((a,tr)=>a+rough(JSON.stringify(tr))+12,0)
+  const handoffTok=activeTask.handoffSummary?.summary?rough(activeTask.handoffSummary.summary)+24:0
+  const goalTok=rough([activeTask.prompt||'',...(activeTask.notes||[])].join('\n'))+24
+  taskTurnEstimate=goalTok+handoffTok+turnsTok+sysTokens+toolTokens
+ }
+ const liveFinalIn=Number(activeTask?.liveProgress?.finalUsage?.input||0)
+ const liveFinalOut=Number(activeTask?.liveProgress?.finalUsage?.output||0)
+ const recentInput=Number((!u.preview&&u.input)?u.input:liveFinalIn)
+ const recentOutput=Number((!u.preview&&u.output)?u.output:liveFinalOut)
+ const pausedEstimate=isPausedTask?(Math.max(taskTurnEstimate,recentInput)+draftTokens):0
+
+ let n=idleEstimate
+ let label='下轮单次估算'
+ if(s.busy||isLiveTask){
+  n=u.input?(Number(u.input)+Number(u.output||0)):Math.max(idleEstimate,taskTurnEstimate)
+  label='当前推理占用'
+ }else if(isPausedTask){
+  n=pausedEstimate
+  label='恢复单次估算'
+ }
+ const taskTotalTokens=activeTask?Number(activeTask.tokens||0):0
+ return {
+  n,ctx,u,agentOn,includeTools,toolTokens,activeTask,taskCommitted,isPausedTask,isLiveTask,
+  recentInput,recentOutput,taskTotalTokens,label,
+ }
+}
+function contextBadge(stats){
+ const st=stats||computeContextStats()
+ const tip=[
+  `${st.label}：约 ${st.n} / ${st.ctx} tokens（${st.includeTools?`含工具定义约 ${st.toolTokens} tokens`:'普通对话，不含工具定义'}）`,
+  `最近单次实测：${st.recentInput?`${st.u.estimated?'约 ':''}${st.recentInput} 输入 / ${st.recentOutput} 输出`:'暂无'}`,
+  st.activeTask?`当前任务多轮累计：${st.activeTask.estimated?'约 ':''}${st.taskTotalTokens} tokens（${st.activeTask.rounds||0} 轮）`:'',
+ ].filter(Boolean).join('\n')
+ const btn=$('contextButton')
+ if(btn){
+  btn.title=tip
+  const ratio=st.ctx>0?(st.n/st.ctx):0
+  btn.classList.toggle('ctx-over',ratio>=0.98)
+  btn.classList.toggle('ctx-warn',ratio>=0.8&&ratio<0.98)
+ }
+ return '上下文 ≈ '+st.n+' / '+st.ctx
 }
 $('input').addEventListener('input',()=>{if(s)$('contextButton').textContent=contextBadge()})
 function renderContext(){
- const u=s.usage||{}
- if($('contextPane').hidden)$('contextButton').textContent=contextBadge()
- const key=JSON.stringify([s.contextView,s.memoryTrace,s.skillTrace,s.summary,s.exclude,s.compressed,s.history.length,u])
+ const st=computeContextStats(),u=st.u
+ if($('contextPane').hidden)$('contextButton').textContent=contextBadge(st)
+ const key=JSON.stringify([
+  s.contextView,s.memoryTrace,s.skillTrace,s.summary,s.exclude,s.compressed,s.history.length,u,
+  st.activeTask?.id||'',st.activeTask?.status||'',st.activeTask?.rounds||0,st.activeTask?.tokens||0,
+  (st.activeTask?.turns||[]).length,st.activeTask?.handoffSummary?.throughTurn||0,
+  st.agentOn,$('input')?.value||'',st.ctx,s.agentToolTokens||0,
+ ])
  if(key===previewKey)return
  previewKey=key
  $('summaryText').hidden=!s.summary
  $('summaryText').textContent=s.summary
- $('usageText').textContent=u.ctx?(u.preview?'输入预览':'最近推理')+' · '+(u.estimated?'约 ':'')+(u.input||0)+' 输入 / '+(u.output||0)+' 输出 · 上限 '+u.ctx+(u.cached!=null?' · 缓存命中 '+u.cached:''):'暂无推理记录。可预览当前输入框和历史。'
- $('ctxBar').style.width=Math.min(100,100*((u.input||0)+(u.output||0))/(u.ctx||1))+'%'
- $('usageHelp').textContent='已压缩前 '+s.compressed+' 轮，排除 '+s.exclude.length+' 轮。顶部随输入估算；预览按当前模型计算，不包含图片和模板的精确开销。'
+ const parts=[]
+ parts.push((u.preview?'输入预览':st.label)+' ≈ '+st.n+' / '+st.ctx)
+ if(st.recentInput||st.recentOutput){
+  parts.push(`最近单次实测 ${u.estimated?'约 ':''}${st.recentInput} 输入 / ${st.recentOutput} 输出`+(u.cached!=null?` · 缓存命中 ${u.cached}`:''))
+ }else{
+  parts.push('最近推理实测：暂无')
+ }
+ if(st.activeTask){
+  parts.push(`任务多轮累计：${st.activeTask.estimated?'约 ':''}${st.taskTotalTokens} tokens（${st.activeTask.rounds||0} 轮）`)
+ }
+ $('usageText').textContent=parts.join(' · ')
+ $('ctxBar').style.width=Math.min(100,100*(st.n/(st.ctx||1)))+'%'
+ $('usageHelp').textContent=`已压缩前 ${s.compressed} 轮，排除 ${s.exclude.length} 轮。右下角显示「下轮/恢复单次请求预计占用 / ctx 上限」（${st.includeTools?`含工具定义约 ${st.toolTokens} tokens`:'勾选 Agent 会额外计入工具定义'}），区别于任务多轮累计总消耗；实际精确值以「预览对话输入」或后端返回为准。`
  const mt=$('memoryTrace')
  mt.replaceChildren()
  const trace=s.memoryTrace

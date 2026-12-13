@@ -42,6 +42,8 @@ def validate_messages(rows):
         entry=dict(role=role,content=row['content'])
         if role=='assistant' and isinstance(row.get('reasoning'),str) and row['reasoning'].strip():
             entry['reasoning']=row['reasoning']
+        if role=='assistant' and isinstance(row.get('taskTrace'),dict):
+            entry['taskTrace']=deepcopy(row['taskTrace'])
         result.append(entry)
     return result
 
@@ -55,7 +57,7 @@ def instructions(folder):
 
 class Library:
     def __init__(self,s,read,save):
-        self.s,self.save=s,save
+        self.s,self.read,self.save=s,read,save
         self.db=read('library.json',None)
         created=self.db is None
         if created:
@@ -167,14 +169,31 @@ class Library:
                  projectId=p['id'],sessionId=t['id'],sessionTitle=t['name'],useRules=p['agents'],
                  rules=instructions(p['folder']) if p['agents'] else '',events=[],compressed=t['through'],
                  summary=t['summary'],exclude=list(t['exclude']),presets=deepcopy(p['presets']),
-                 routes=dict(p['routes']),contextView=[],usage={},lastRoute='',partial='',partialReasoning='',prompt='')
+                 routes=dict(p['routes']),contextView=[],usage={},lastRoute='',partial='',partialReasoning='',prompt='',taskProgress=None)
         self.index()
+
+    def _session_task_meta(self,t):
+        active_id=self.s.get('sessionId')
+        task=self.s.get('task') if (t['id']==active_id and isinstance(self.s.get('task'),dict)) else self.read('task-'+t['id']+'.json',None)
+        if not isinstance(task,dict) or task.get('status') not in ('执行中','已暂停','已取消','已完成'):
+            return None
+        if task.get('sessionId') and task.get('sessionId')!=t['id']:
+            return None
+        if task.get('root') and task.get('root')!=self.p.get('folder'):
+            return None
+        return dict(taskStatus=task.get('status',''),taskRounds=int(task.get('rounds') or 0))
 
     def index(self):
         self.s['projects']=[dict(id=p['id'],name=p['name'],folder=p['folder']) for p in self.db['projects'].values()]
-        self.s['sessions']=[dict(id=t['id'],name=t['name'],archived=t['archived'],
-                                 turns=len(t['history'])//2,updated=t['updated'])
-                            for t in sorted(self.p['sessions'].values(),key=lambda x:-x['updated'])]
+        sessions=[]
+        for t in sorted(self.p['sessions'].values(),key=lambda x:-x['updated']):
+            item=dict(id=t['id'],name=t['name'],archived=t['archived'],
+                      turns=len(t['history'])//2,updated=t['updated'])
+            meta=self._session_task_meta(t)
+            if meta:
+                item.update(meta)
+            sessions.append(item)
+        self.s['sessions']=sessions
 
     def search(self,query):
         q=query.strip().casefold()

@@ -115,6 +115,7 @@ def build_report(st, event_offset=0):
         'workspace': st.get('workspace'),
         'error': st.get('error') or '',
         'externalTask': st.get('externalTask'),
+        'taskProgress': st.get('taskProgress'),
         'task': {
             'id': task.get('id'),
             'status': task.get('status'),
@@ -128,6 +129,7 @@ def build_report(st, event_offset=0):
             'seconds': task.get('seconds'),
             'proof': task.get('proof'),
             'pending': task.get('pending'),
+            'liveProgress': task.get('liveProgress'),
             'plan': task.get('plan'),
             'log': task.get('log'),
         } if task else None,
@@ -173,6 +175,7 @@ def cmd_status(client, _args):
         'speed': st.get('speed'),
         'first': st.get('first'),
         'externalTask': st.get('externalTask'),
+        'taskProgress': st.get('taskProgress'),
         'task': (st.get('task') or {}) and {
             'id': st['task'].get('id'),
             'status': st['task'].get('status'),
@@ -192,6 +195,28 @@ def cmd_status(client, _args):
             for m in (st.get('mcpServers') or [])
         ],
     }, ensure_ascii=False, indent=2))
+
+
+def _budget_from_args(args, resume=False):
+    if getattr(args, 'unlimited', None) is True:
+        return {'rounds': 0, 'tools': 0, 'seconds': 0, 'tokens': 0}
+    explicit = [getattr(args, k, None) for k in ('rounds', 'tools', 'seconds', 'tokens')]
+    if getattr(args, 'unlimited', None) is None:
+        if all(v is None for v in explicit):
+            return {'rounds': 0, 'tools': 0, 'seconds': 0, 'tokens': 0}
+        return {
+            k: (getattr(args, k) if getattr(args, k) is not None else 0)
+            for k in ('rounds', 'tools', 'seconds', 'tokens')
+        }
+    defaults = (
+        {'rounds': 24, 'tools': 16, 'seconds': 600, 'tokens': 64000}
+        if resume else
+        {'rounds': 16, 'tools': 12, 'seconds': 600, 'tokens': 48000}
+    )
+    return {
+        k: (getattr(args, k) if getattr(args, k) is not None else defaults[k])
+        for k in ('rounds', 'tools', 'seconds', 'tokens')
+    }
 
 
 def cmd_run(client, args):
@@ -223,12 +248,10 @@ def cmd_run(client, args):
 
     event_offset = len(st.get('events') or [])
     cfg = client.chosen_config(st)
-    budget = {
-        'rounds': args.rounds,
-        'tools': args.tools,
-        'seconds': args.seconds,
-        'tokens': args.tokens,
-    }
+    budget = _budget_from_args(args)
+    delegation = {'source': args.source, 'title': args.title or prompt.splitlines()[0][:60]}
+    if args.task_scope:
+        delegation['taskScopeSummary'] = str(args.task_scope).strip()[:400]
     payload = {
         'session': st['sessionId'],
         'agent': True,
@@ -238,7 +261,7 @@ def cmd_run(client, args):
         'sampling': st.get('sampling') or {},
         'budget': budget,
         'validation': args.validation or '',
-        'delegation': {'source': args.source, 'title': args.title or prompt.splitlines()[0][:60]},
+        'delegation': delegation,
     }
     client.post('send', payload)
     if args.no_wait:
@@ -260,12 +283,7 @@ def cmd_resume(client, args):
         'reconciled': bool(args.reconciled),
         'config': client.chosen_config(st),
         'sampling': st.get('sampling') or {},
-        'budget': {
-            'rounds': args.rounds,
-            'tools': args.tools,
-            'seconds': args.seconds,
-            'tokens': args.tokens,
-        },
+        'budget': _budget_from_args(args, resume=True),
     }
     client.post('resume', payload)
     report = wait_task(client, timeout=args.timeout, event_offset=event_offset)
@@ -301,25 +319,30 @@ def main(argv=None):
     p_run.add_argument('--prompt-file', default='', help='Path to a task card file')
     p_run.add_argument('--mode', default='review', choices=('human', 'review', 'explain', 'allow'))
     p_run.add_argument('--validation', default='', help='Optional pre-completion verification command')
+    p_run.add_argument('--task-scope', default='', help='Optional short task scope summary for reviewer boundary card')
     p_run.add_argument('--project', default='', help='Target project ID')
     p_run.add_argument('--session', default='', help='Target session ID when reusing a session')
     p_run.add_argument('--new-session', dest='new_session', action='store_true', default=True)
     p_run.add_argument('--reuse-session', dest='new_session', action='store_false')
     p_run.add_argument('--no-connect-mcp', dest='connect_mcp', action='store_false', default=True)
     p_run.add_argument('--no-wait', action='store_true', default=False)
-    p_run.add_argument('--rounds', type=int, default=16)
-    p_run.add_argument('--tools', type=int, default=12)
-    p_run.add_argument('--seconds', type=int, default=600)
-    p_run.add_argument('--tokens', type=int, default=48000)
-    p_run.add_argument('--timeout', type=int, default=600)
+    p_run.add_argument('--unlimited', dest='unlimited', action='store_true', default=None, help='Track stats without round/tool/time/token caps (default)')
+    p_run.add_argument('--finite', '--no-unlimited', dest='unlimited', action='store_false', help='Enable finite default caps instead of unlimited tracking')
+    p_run.add_argument('--rounds', type=int, default=None)
+    p_run.add_argument('--tools', type=int, default=None)
+    p_run.add_argument('--seconds', type=int, default=None)
+    p_run.add_argument('--tokens', type=int, default=None)
+    p_run.add_argument('--timeout', type=int, default=1800)
 
     p_res = sub.add_parser('resume', help='Resume a paused Orbit task')
     p_res.add_argument('--reconciled', action='store_true', default=False)
-    p_res.add_argument('--rounds', type=int, default=24)
-    p_res.add_argument('--tools', type=int, default=16)
-    p_res.add_argument('--seconds', type=int, default=600)
-    p_res.add_argument('--tokens', type=int, default=64000)
-    p_res.add_argument('--timeout', type=int, default=600)
+    p_res.add_argument('--unlimited', dest='unlimited', action='store_true', default=None, help='Lift caps when resuming (default)')
+    p_res.add_argument('--finite', '--no-unlimited', dest='unlimited', action='store_false', help='Apply finite default caps when resuming')
+    p_res.add_argument('--rounds', type=int, default=None)
+    p_res.add_argument('--tools', type=int, default=None)
+    p_res.add_argument('--seconds', type=int, default=None)
+    p_res.add_argument('--tokens', type=int, default=None)
+    p_res.add_argument('--timeout', type=int, default=1800)
 
     p_ctl = sub.add_parser('control', help='Pause, cancel, or inject guidance into current task')
     p_ctl.add_argument('op', choices=('pause', 'cancel', 'inject'))

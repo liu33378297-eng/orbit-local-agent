@@ -160,7 +160,8 @@ class Process:
 BOOT=r"""
 [Console]::InputEncoding=[Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
-$ErrorActionPreference='Stop'
+$ErrorActionPreference='Continue'
+$PSDefaultParameterValues['*:ErrorAction']='Stop'
 $ProgressPreference='SilentlyContinue'
 #SETCWD
 while ($null -ne ($orbitLine=[Console]::ReadLine())) {
@@ -169,7 +170,10 @@ while ($null -ne ($orbitLine=[Console]::ReadLine())) {
     $global:LASTEXITCODE=0
     $orbitCode=0
     try {
-        . ([ScriptBlock]::Create($orbitRequest.command)) *>&1 | Out-String -Stream -Width 300 | ForEach-Object { [Console]::WriteLine($_) }
+        # Redirect PowerShell streams 3-6 without *>&1 so native stderr stays on the shared OS pipe,
+        # and scope Stop to cmdlets via PSDefaultParameterValues so explicit `2>&1` on native commands
+        # does not abort on the first NativeCommandError line under PowerShell 5.1.
+        . ([ScriptBlock]::Create($orbitRequest.command)) 3>&1 4>&1 5>&1 6>&1 | Out-String -Stream -Width 300 | ForEach-Object { [Console]::WriteLine($_) }
         $orbitCode=$global:LASTEXITCODE
     } catch {
         [Console]::WriteLine($_.Exception.Message)

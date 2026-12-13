@@ -66,7 +66,7 @@ state = dict(card=card, capacity=capacity, used=None, busy=False, active=None,vr
              capability='unknown',restarts=0,sampling=providers.sampling({}),
              sensors={},profiles=read('profiles.json',{}),winners=read('winners.json',{}),batch=None,
              phase='待机', error='', speed=None, first=None, partial='', prompt='',
-             externalTask=None,
+             externalTask=None, taskProgress=None,
              history=history, results=read('results.json', []), prefs=read('prefs.json', {}))
 
 
@@ -75,9 +75,10 @@ def normalize_delegation(raw, session_id=''):
         return None
     source = str(raw.get('source') or '').strip()[:40]
     title = str(raw.get('title') or '').strip()[:120]
+    scope = str(raw.get('taskScopeSummary') or '').strip()[:400]
     if not source and not title:
         return None
-    return dict(
+    out = dict(
         id=secrets.token_hex(6),
         source=source or '外部代理',
         title=title or '托管任务',
@@ -85,6 +86,9 @@ def normalize_delegation(raw, session_id=''):
         status='执行中',
         startedAt=round(time.time(), 2),
     )
+    if scope:
+        out['taskScopeSummary'] = scope
+    return out
 
 
 def stale_presets(presets):
@@ -774,6 +778,8 @@ def work(action, data):
         with lock:
             route_guard.enabled=False
             state.update(busy=False, phase='运行中' if state['active'] else '待机', partial='', partialReasoning='', prompt='')
+            if runtime and hasattr(runtime,'tasks') and hasattr(runtime.tasks,'refresh_progress'):
+                runtime.tasks.refresh_progress()
             ext = state.get('externalTask')
             if ext and action in ('send', 'resume') and ext.get('sessionId') == state.get('sessionId'):
                 t = state.get('task') or {}
@@ -806,6 +812,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(json.dumps(library.search(parse_qs(urlsplit(self.path).query).get('q',[''])[0])).encode())
         elif self.path == '/state':
             with lock:
+                if runtime and hasattr(runtime,'tasks') and hasattr(runtime.tasks,'refresh_progress'):
+                    runtime.tasks.refresh_progress()
                 if not state['busy'] and proc and proc.poll() is not None:
                     state['vramComparison']=None
                     cfg=state['requested']

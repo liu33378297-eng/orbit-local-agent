@@ -509,7 +509,8 @@ class MCPTests(unittest.TestCase):
             self.assertNotIn('SECRET_MEM', txt)
             self.assertNotIn('SECRET_HIST', txt)
             payload = json.loads(messages[1]['content'])
-            if payload['tool'] == 'write_note':
+            mcp_tool = (payload.get('untrustedAction') or {}).get('mcpTool') or payload.get('tool')
+            if mcp_tool == 'write_note':
                 return json.dumps({'verdict': 'DENY', 'reason': '禁止写入操作'})
             return json.dumps({'verdict': 'ALLOW', 'reason': '只读查询安全'})
 

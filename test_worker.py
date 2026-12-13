@@ -44,8 +44,10 @@ class WorkerTests(unittest.TestCase):
                     self.t = {
                         'id': 'task1234',
                         'sessionId': state['sessionId'],
+                        'prompt': prompt or (self.t or {}).get('prompt', ''),
                         'status': '已完成',
                         'mode': mode,
+                        'limits': dict(budget),
                         'reason': '验收通过',
                         'rounds': 1,
                         'tools': 1,
@@ -55,10 +57,12 @@ class WorkerTests(unittest.TestCase):
                         'seconds': 0.5,
                         'proof': [],
                         'pending': None,
+                        'liveProgress': {'stageCode': 'finished', 'stage': '已完成', 'stageSeconds': 0.5},
                         'plan': ['step 1'],
                         'log': [{'name': 'read_file', 'args': "{'path': 'README.md'}", 'output': 'ok'}],
                     }
                     state['task'] = self.t
+                    state['taskProgress'] = self.t['liveProgress']
                     state['history'].extend([
                         {'role': 'user', 'content': prompt},
                         {'role': 'assistant', 'content': '完成检查'},
@@ -97,7 +101,16 @@ class WorkerTests(unittest.TestCase):
                         self.assertEqual(report['externalTask']['source'], 'Antigravity')
                         self.assertEqual(report['externalTask']['title'], '检查 README')
                         self.assertEqual(report['externalTask']['status'], '已完成')
+                        self.assertEqual(report['taskProgress']['stageCode'], 'finished')
+                        self.assertEqual(report['task']['liveProgress']['stage'], '已完成')
                         self.assertEqual(len(report['events']), 1)
+
+                        # status command also exposes taskProgress
+                        status_out = StringIO()
+                        with patch('sys.stdout', status_out):
+                            orbit_worker.main(['--url', origin, 'status'])
+                        status_payload = json.loads(status_out.getvalue())
+                        self.assertEqual(status_payload['taskProgress']['stageCode'], 'finished')
 
                         # Manual dismissExternal clears the banner state
                         client = orbit_worker.OrbitClient(origin)
@@ -133,6 +146,59 @@ class WorkerTests(unittest.TestCase):
                                 break
                             time.sleep(0.05)
                         self.assertIsNone(client.state().get('externalTask'))
+
+                        # Default run WITHOUT budget flags dispatches unlimited ({0,0,0,0})
+                        unlim_out = StringIO()
+                        with patch('sys.stdout', unlim_out):
+                            orbit_worker.main([
+                                '--url', origin,
+                                'run',
+                                '--prompt', '默认放行预算验证',
+                                '--mode', 'review',
+                                '--no-connect-mcp',
+                            ])
+                        unlim_report = json.loads(unlim_out.getvalue())
+                        self.assertEqual(unlim_report['task']['status'], '已完成')
+                        self.assertEqual(client.state()['task']['limits'], {'rounds': 0, 'tools': 0, 'seconds': 0, 'tokens': 0})
+
+                        # Default resume WITHOUT budget flags also dispatches unlimited ({0,0,0,0})
+                        state['task']['status'] = '已暂停'
+                        res_out = StringIO()
+                        with patch('sys.stdout', res_out):
+                            orbit_worker.main([
+                                '--url', origin,
+                                'resume',
+                            ])
+                        res_report = json.loads(res_out.getvalue())
+                        self.assertEqual(res_report['task']['status'], '已完成')
+                        self.assertEqual(client.state()['task']['limits'], {'rounds': 0, 'tools': 0, 'seconds': 0, 'tokens': 0})
+
+                        # Explicit partial caps: --rounds 30 --tokens 100000 -> others stay 0
+                        part_out = StringIO()
+                        with patch('sys.stdout', part_out):
+                            orbit_worker.main([
+                                '--url', origin,
+                                'run',
+                                '--rounds', '30',
+                                '--tokens', '100000',
+                                '--prompt', '部分显式预算',
+                                '--mode', 'review',
+                                '--no-connect-mcp',
+                            ])
+                        self.assertEqual(client.state()['task']['limits'], {'rounds': 30, 'tools': 0, 'seconds': 0, 'tokens': 100000})
+
+                        # --finite enforces finite default limits (16/12/600/48000)
+                        fin_out = StringIO()
+                        with patch('sys.stdout', fin_out):
+                            orbit_worker.main([
+                                '--url', origin,
+                                'run',
+                                '--finite',
+                                '--prompt', '有限预算模式',
+                                '--mode', 'review',
+                                '--no-connect-mcp',
+                            ])
+                        self.assertEqual(client.state()['task']['limits'], {'rounds': 16, 'tools': 12, 'seconds': 600, 'tokens': 48000})
                     finally:
                         server.shutdown()
                         worker.join()

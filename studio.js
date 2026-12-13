@@ -17,14 +17,44 @@ for(const k of panels)$(k+'Tab').onclick=()=>{
  }
  if(k==='file'&&!s.busy)findFiles()
 }
+function syncUnlimitedInputs(){
+ const on=!!$('unlimitedBudget')?.checked
+ for(const id of ['rounds','toolsLimit','seconds','tokens'])if($(id))$(id).disabled=on
+}
+if($('unlimitedBudget'))$('unlimitedBudget').onchange=syncUnlimitedInputs
+syncUnlimitedInputs()
 function budget(){
- return {rounds:+$('rounds').value,tools:+$('toolsLimit').value,seconds:+$('seconds').value,tokens:+$('tokens').value}
+ if($('unlimitedBudget')?.checked)return {rounds:0,tools:0,seconds:0,tokens:0}
+ const num=id=>Math.max(0,Math.floor(+$(id).value||0))
+ return {rounds:num('rounds'),tools:num('toolsLimit'),seconds:num('seconds'),tokens:num('tokens')}
 }
 function showDiff(p){
  const box=$('exact')
  if(!p.diff){box.textContent=describe(p);return}
  box.replaceChildren()
  for(const line of p.diff.split('\n'))box.append(el('span',line||' ',line.startsWith('+')?'plus':line.startsWith('-')?'minus':''))
+}
+function setText(id,text){
+ const node=$(id)
+ if(node&&node.textContent!==text)node.textContent=text
+ return node
+}
+function oneLinePreview(text,maxLen=72){
+ const flat=(text||'').replace(/\s+/g,' ').trim()
+ return flat.length>maxLen?flat.slice(0,maxLen)+'…':flat
+}
+function formatTaskLogs(t){
+ if(!t)return ''
+ const items=[...(t.log||[]),t.pending].filter(Boolean).reverse()
+ return items.map(x=>Object.values(x).filter(v=>v!==x.key).join('\n')).join('\n\n')
+}
+function latestLogHint(t){
+ const items=[...(t?.log||[]),t?.pending].filter(Boolean)
+ if(!items.length)return ''
+ const last=items.at(-1)
+ if(last.error)return `最近：错误 · ${oneLinePreview(last.error,48)}`
+ if(last.exitCode!=null)return `最近：${last.name||'terminal'} 退出码 ${last.exitCode}`
+ return `最近：${last.name||'记录'}`
 }
 function updateStudio(){
  if(!s.policy)return
@@ -34,6 +64,11 @@ function updateStudio(){
   $('accessRoot').textContent=s.workspace
   $('fileAccess').value=s.policy.files
   $('shellAccess').value=s.policy.shell
+  if($('reviewProfile'))$('reviewProfile').value=s.policy.reviewProfile||'readonly'
+  if($('writeScopes'))$('writeScopes').value=Array.isArray(s.policy.writeScopes)?s.policy.writeScopes.join('\n'):(s.policy.writeScopes||'')
+  if($('protectedPaths'))$('protectedPaths').value=Array.isArray(s.policy.protectedPaths)?s.policy.protectedPaths.join('\n'):(s.policy.protectedPaths||'')
+  if($('commandAllow'))$('commandAllow').value=Array.isArray(s.policy.commandAllow)?s.policy.commandAllow.join('\n'):(s.policy.commandAllow||'')
+  if($('commandDeny'))$('commandDeny').value=Array.isArray(s.policy.commandDeny)?s.policy.commandDeny.join('\n'):(s.policy.commandDeny||'')
   $('trustGit').checked=s.policy.git
   $('reviewPrompt').value=s.policy.prompt
   $('domains').value=s.policy.domains||''
@@ -53,10 +88,48 @@ function updateStudio(){
  $('taskTab').textContent=live?'任务 · '+t.done+'/'+t.plan.length:paused?'任务 · 暂停':'任务'
  if(taskKey!==(t?.id||'-')){
   taskKey=t?.id||'-'
-  const b=t?.limits||{rounds:16,tools:12,tokens:48000,seconds:600}
-  for(const k in b)$(k==='tools'?'toolsLimit':k).value=b[k]
+  if(t?.limits){
+   const b=t.limits
+   const allUnlim=['rounds','tools','seconds','tokens'].every(k=>+(b[k]||0)<=0)
+   if($('unlimitedBudget'))$('unlimitedBudget').checked=allUnlim
+   for(const k in b){
+    const inp=$(k==='tools'?'toolsLimit':k)
+    if(inp&&+b[k]>0)inp.value=b[k]
+   }
+  }else{
+   if($('unlimitedBudget'))$('unlimitedBudget').checked=true
+  }
+  syncUnlimitedInputs()
+  if($('taskGoalBox'))$('taskGoalBox').open=false
+  if($('taskLogBox'))$('taskLogBox').open=false
  }
  $('taskStats').textContent=t?[t.status,t.rounds+' 轮',t.tools+' 次工具',Math.floor(t.seconds)+' 秒',(t.estimated?'约 ':'')+t.tokens+' tokens'].join(' · '):'暂无任务'
+ const lpEl=$('taskProgress')
+ if(lpEl){
+  const lp=s.taskProgress||t?.liveProgress
+  if(t&&lp){
+   const parts=[`阶段：${lp.stage||'—'}（已持续 ${Math.floor(lp.stageSeconds??0)}s）`]
+   if(!lp.telemetryAvailable&&lp.stageCode==='waiting_response')parts.push(lp.telemetryNote||'等待后端响应')
+   else if(lp.stalled)parts.push(`停滞：已 ${Math.floor(lp.stallSeconds??lp.sinceLastOutputSeconds??lp.stageSeconds??0)}s 未收到新输出`)
+   else if(lp.sinceLastOutputSeconds!=null)parts.push(`距最近有效输出 ${Number(lp.sinceLastOutputSeconds).toFixed(1)}s`)
+   if(lp.telemetryNote&&lp.telemetryAvailable)parts.push(lp.telemetryNote)
+   if(lp.pendingAction||lp.toolStatus)parts.push(`当前动作：${lp.pendingAction||lp.toolStatus}`)
+   if(lp.lastCompletedAction?.summary)parts.push(`最后完成：${lp.lastCompletedAction.summary}`)
+   if(lp.lastValidation?.label)parts.push(`验证：${lp.lastValidation.label}`)
+   const counts=[]
+   if(lp.streamDeltas)counts.push(`流增量 ${lp.streamDeltas}`)
+   if(lp.reasoningTotalChars)counts.push(`思考 ${lp.reasoningTotalChars} 字（摘要 ${lp.reasoningSummaryChars}）`)
+   if(lp.outputChars)counts.push(`输出 ${lp.outputChars} 字`)
+   if(lp.rate!=null&&lp.rateUnit)counts.push(`速率 ${lp.rate} ${lp.rateUnit}`)
+   if(lp.finalUsage&&!lp.finalUsage.estimated)counts.push(`终局用量 ${lp.finalUsage.input}/${lp.finalUsage.output} (总 ${lp.finalUsage.total})`)
+   if(counts.length)parts.push(counts.join(' · '))
+   lpEl.hidden=false
+   lpEl.textContent=parts.join(' | ')
+  }else{
+   lpEl.hidden=true
+   lpEl.textContent=''
+  }
+ }
  $('decisionStream').hidden=!s.toolStream
  $('decisionStream').textContent='生成中的操作 · 尚未执行\n'+(s.toolStream||'')
  const tr=$('taskReasoning')
@@ -68,10 +141,17 @@ function updateStudio(){
   tr.textContent=txt
  }
  $('proof').textContent=t?.proof?.length?'已复核内容和适用的语法检查 · '+t.proof.join('、'):''
- $('taskGoal').textContent=t?[t.prompt,...t.notes].join('\n补充 · '):''
+ const goalText=t?[t.prompt,...(t.notes||[])].join('\n补充 · '):''
+ setText('taskGoal',goalText)
+ setText('taskGoalSummary',oneLinePreview(goalText,64))
+ if($('taskGoalBox'))$('taskGoalBox').hidden=!goalText
  $('plan').replaceChildren(...(t?.plan||[]).map((x,i)=>el('div',(i<t.done?'✓ ':i+1+'. ')+x,i===t.done?'current':'')))
- $('taskReason').textContent=t?.reason||''
- $('taskLog').textContent=t?[...t.log,t.pending].filter(Boolean).reverse().map(x=>Object.values(x).filter(v=>v!==x.key).join('\n')).join('\n\n'):''
+ setText('taskReason',t?.reason||'')
+ const logItems=[...(t?.log||[]),t?.pending].filter(Boolean)
+ const logText=formatTaskLogs(t)
+ setText('taskLog',logText)
+ setText('taskLogSummary',logItems.length?`共 ${logItems.length} 条 · ${latestLogHint(t)}`:'暂无记录')
+ if($('taskLogBox'))$('taskLogBox').hidden=!logItems.length
  $('validation').disabled=live||paused
  if(live||paused)$('validation').value=t.validation||''
  $('pauseTask').disabled=!live||t.pause
@@ -108,14 +188,54 @@ $('closeShell').onclick=()=>act('closeShell',{terminal:$('shellName').value.trim
 $('applyAccess').onclick=()=>{
  const shell=$('shellAccess').value
  if(shell==='host'&&!confirm('主机终端可访问当前用户的文件和网络，包括项目外路径。确认启用？'))return
- act('policy',{shell,files:$('fileAccess').value,git:$('trustGit').checked,prompt:$('reviewPrompt').value,replacePrompt:$('replacePrompt').checked,domains:$('domains').value,snapshot:$('snapshotPaths').value})
+ act('policy',{
+  shell,
+  files:$('fileAccess').value,
+  reviewProfile:$('reviewProfile')?.value||'readonly',
+  writeScopes:$('writeScopes')?.value||'',
+  protectedPaths:$('protectedPaths')?.value||'',
+  commandAllow:$('commandAllow')?.value||'',
+  commandDeny:$('commandDeny')?.value||'',
+  git:$('trustGit').checked,
+  prompt:$('reviewPrompt').value,
+  replacePrompt:$('replacePrompt').checked,
+  domains:$('domains').value,
+  snapshot:$('snapshotPaths').value,
+ })
+}
+if($('testReviewRule'))$('testReviewRule').onclick=async()=>{
+ const tool=$('previewTool')?.value||'terminal'
+ const target=($('previewTarget')?.value||'').trim()
+ if(!target){alert('请输入待测试的命令、文件路径或 MCP 工具名');return}
+ const policyDraft={
+  shell:$('shellAccess')?.value||'offline',
+  files:$('fileAccess')?.value||'confirm',
+  reviewProfile:$('reviewProfile')?.value||'readonly',
+  writeScopes:$('writeScopes')?.value||'',
+  protectedPaths:$('protectedPaths')?.value||'',
+  commandAllow:$('commandAllow')?.value||'',
+  commandDeny:$('commandDeny')?.value||'',
+  git:!!$('trustGit')?.checked,
+ }
+ const res=await inspect('previewReview',{tool,target,alias:'mcp',arguments:{},diff:'preview',policy:policyDraft})
+ if(!res)return
+ const elOut=$('previewReviewResult')
+ elOut.hidden=false
+ elOut.textContent=[
+  `结论：${res.decision||''} (${res.source||'rule'})`,
+  res.code?`规则码：${res.code}`:'',
+  res.allowedScope?`允许写入范围：${res.allowedScope}`:'',
+  res.reason?`说明：${res.reason}`:'',
+  res.suggestion?`建议：${res.suggestion}`:'',
+ ].filter(Boolean).join('\n')
 }
 function renderPauseCard(){
  const card=$('pauseCard')
  if(!card)return
  const t=s?.task
  const valid=!!(t&&t.status==='已暂停'&&(!t.sessionId||t.sessionId===s.sessionId))
- card.hidden=!valid
+ const inlineHandled=!!($('messages')&&typeof renderChatMessages==='function')
+ card.hidden=inlineHandled?!0:!valid
  if(!valid){
   delete card.dataset.sessionId
   delete card.dataset.taskId
@@ -123,30 +243,31 @@ function renderPauseCard(){
  }
  if(card.dataset.sessionId!==s.sessionId||card.dataset.taskId!==t.id){
   $('pauseGuidance').value=''
+  if($('pauseGoalBox'))$('pauseGoalBox').open=false
+  if($('pauseLogBox'))$('pauseLogBox').open=false
  }
  card.dataset.sessionId=s.sessionId
  card.dataset.taskId=t.id
+ if(inlineHandled)return
  $('pauseTaskMeta').textContent='#'+t.id+' · '+(t.mode||'human')
- const lim=t.limits||{rounds:16,tools:12,seconds:600,tokens:48000}
- $('pauseBudget').textContent=`${t.rounds||0}/${lim.rounds} 轮 · ${t.tools||0}/${lim.tools} 工具 · ${t.estimated?'约 ':''}${t.tokens||0}/${lim.tokens} tokens`
- $('pauseGoal').textContent='原目标：'+[t.prompt,...(t.notes||[])].join('\n补充：')
- $('pauseReason').textContent='暂停原因：'+(t.reason||'已暂停')
+ $('pauseBudget').textContent=typeof window.formatTaskBudgetSummary==='function'?window.formatTaskBudgetSummary(t):`${t.rounds||0} 轮 · ${t.tools||0} 工具 · ${t.estimated?'约 ':''}${t.tokens||0} tokens`
+ setText('pauseReason','暂停原因：'+(t.reason||'已暂停'))
  if(t.pending){
   $('pausePending').hidden=false
-  $('pausePending').textContent='上次操作结果未知（需核查并确认后才能继续）：'+(t.pending.name||'')+' '+(t.pending.args||'')
+  setText('pausePending','上次操作结果未知（需核查并确认后才能继续）：'+(t.pending.name||'')+' '+(t.pending.args||''))
  }else{
   $('pausePending').hidden=true
-  $('pausePending').textContent=''
+  setText('pausePending','')
  }
- const last=(t.log||[]).at(-1)
- if(last){
-  const text=last.error?('最近错误：'+last.error):((last.name||'记录')+(last.output?'\n'+last.output:''))
-  $('pauseLastResult').textContent=text
-  $('pauseLastResult').hidden=false
- }else{
-  $('pauseLastResult').textContent=''
-  $('pauseLastResult').hidden=true
- }
+ const goalText=[t.prompt,...(t.notes||[])].join('\n补充：')
+ setText('pauseGoal',goalText)
+ setText('pauseGoalSummary',oneLinePreview(t.prompt||'',64))
+ if($('pauseGoalBox'))$('pauseGoalBox').hidden=!goalText
+ const logItems=[...(t.log||[]),t.pending].filter(Boolean)
+ const logText=formatTaskLogs(t)
+ setText('pauseLastResult',logText)
+ setText('pauseLogSummary',logItems.length?`共 ${logItems.length} 条 · ${latestLogHint(t)}`:'')
+ if($('pauseLogBox'))$('pauseLogBox').hidden=!logItems.length
  const busy=!!(s.busy||waiting)
  for(const id of ['pauseResume','pauseCancel','pauseInject'])$(id).disabled=busy
 }

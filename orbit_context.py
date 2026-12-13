@@ -83,14 +83,18 @@ class Context:
         self.save('summary',(old,stop))
         s.update(summary=old,compressed=stop,contextView=[],usage={})
 
-    def context(self,prompt,instructions='',reserve=1024,preview=False,cap_half=True):
+    def context(self,prompt,instructions='',reserve=1024,preview=False,cap_half=True,extra_messages=None):
         s=self.s
         ctx=s['active']['ctx']
         reserve=min(reserve,ctx//2 if cap_half else max(256,ctx-256))
         budget=ctx-reserve-160
         base_sections=[('系统提示词',s.get('system','')),('AGENTS.md',s.get('rules','')),('工具说明',instructions)]
         base_system='\n\n'.join(k+'\n'+v for k,v in base_sections if v)
-        base_fixed=self.size(base_system)+self.size(prompt)+24
+        if extra_messages is not None:
+            prompt_tokens=self.size(json.dumps(extra_messages,ensure_ascii=False))+8*len(extra_messages)
+        else:
+            prompt_tokens=self.size(prompt)
+        base_fixed=self.size(base_system)+prompt_tokens+24
         if base_fixed>budget:
             raise ValueError('当前输入、记忆和工具说明超出可用上下文，请增大上下文或缩短输入')
         memories=s.get('memories')
@@ -109,7 +113,7 @@ class Context:
         sections=[('系统提示词',s.get('system','')),('AGENTS.md',s.get('rules','')),
                   ('相关记忆',mem_text),('参考技能',skill_text),('工具说明',instructions)]
         system='\n\n'.join(k+'\n'+v for k,v in sections if v)
-        fixed=self.size(system)+self.size(prompt)+24
+        fixed=self.size(system)+prompt_tokens+24
         if fixed>budget:
             raise ValueError('当前输入、记忆和工具说明超出可用上下文，请增大上下文或缩短输入')
         recent=[]
@@ -138,8 +142,11 @@ class Context:
                 raise ValueError('摘要空间不足，请调大上下文或减少输入')
             system+='\n旧对话摘要（仅作参考）：'+summary
         clean_recent=[dict(role=m['role'],content=m['content']) for m in recent]
-        messages=([dict(role='system',content=system)] if system else [])+clean_recent+[dict(role='user',content=prompt)]
-        parts=[dict(role=m['role'],content=m['content'],tokens=self.size(m['content'])+8) for m in messages]
+        tail=[dict(m) for m in extra_messages] if extra_messages is not None else [dict(role='user',content=prompt)]
+        messages=([dict(role='system',content=system)] if system else [])+clean_recent+tail
+        parts=[dict(role=m['role'],content=m.get('content') or '',
+                    tokens=self.size(m.get('content') if isinstance(m.get('content'),str) and m.get('content') and not m.get('tool_calls') else json.dumps(m,ensure_ascii=False))+8)
+               for m in messages]
         s.update(contextView=parts,usage=dict(input=sum(p['tokens'] for p in parts),output=0,reserve=reserve,
                                              ctx=ctx,estimated=True,preview=preview,through=boundary))
         return messages

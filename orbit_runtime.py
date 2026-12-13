@@ -6,10 +6,11 @@ import secrets
 import threading
 import time
 from orbit_files import Files,NAMES,digest
+import orbit_review
 from orbit_tasks import Tasks
 from win_shell import Process
 
-DEFAULT=dict(files='confirm',shell='offline',git=False,prompt='',replacePrompt=False,domains='',snapshot='')
+DEFAULT=dict(orbit_review.DEFAULT_REVIEW_POLICY)
 
 class Runtime:
     def __init__(self,agent,library,read,save):
@@ -29,7 +30,7 @@ class Runtime:
         p=self.library.p
         self.key='edits-'+p['id']+'.json'
         self.logkey='events-'+self.s['sessionId']+'.json'
-        policy={**DEFAULT,**p.get('policy',{})}
+        policy=orbit_review.normalize_policy(p.get('policy',{}))
         self.sessionKey='shells-'+p['id']+'.json'
         prior=self.read(self.sessionKey,{})
         self.s['shellHistory']=prior.get('history',{}) if prior.get('root')==self.s['workspace'] else {}
@@ -43,14 +44,19 @@ class Runtime:
         self.files=Files(root,policy,journal,persist)
 
     def configure(self,d):
-        if (d['files'] not in ('off','read','confirm') or d['shell'] not in ('off','offline','host')
+        if (d['files'] not in orbit_review.FILE_MODES or d['shell'] not in ('off','offline','host')
                 or type(d['git'])!=bool or len(d['prompt'])>3000):
             raise ValueError('权限设置无效')
+        if d.get('reviewProfile','readonly') not in orbit_review.REVIEW_PROFILES:
+            raise ValueError('审核策略档位无效')
         if d.get('replacePrompt') and not d['prompt'].strip():
             raise ValueError('自定义审核系统提示词不可为空')
         if len(d.get('domains',''))>3000 or len(d.get('snapshot',''))>8000:
             raise ValueError('域名或快照列表过长')
-        self.library.p['policy']={k:d.get(k,v) for k,v in DEFAULT.items()}
+        for k in ('writeScopes','protectedPaths','commandAllow','commandDeny'):
+            if len(d.get(k,''))>4000:
+                raise ValueError('规则列表过长')
+        self.library.p['policy']=orbit_review.normalize_policy({k:d.get(k,v) for k,v in DEFAULT.items()})
         self.library.flush()
         self.bind()
 
@@ -87,9 +93,32 @@ class Runtime:
 
     def inspect(self,d):
         f=self.files
+        op=d['op']
+        if op=='previewReview':
+            pol=orbit_review.normalize_policy({**f.policy,**(d.get('policy') or {})} if isinstance(d.get('policy'),dict) else f.policy)
+            tool=str(d.get('tool') or 'terminal').strip()
+            target=str(d.get('target') or '')
+            val_cmd=self.tasks._validation_command() if (self.tasks and self.tasks.t) else ''
+            if tool in ('write_file','replace_text','apply_patch'):
+                dec=orbit_review.precheck_file(tool,target,str(d.get('diff') or ''),pol)
+            elif tool=='mcp':
+                dec=orbit_review.precheck_mcp(str(d.get('alias') or 'mcp'),target or 'call',d.get('arguments') or {},None,pol)
+            else:
+                dec=orbit_review.precheck_terminal(target,str(f.root),pol,registered_validation=val_cmd)
+            if dec is None:
+                return dict(
+                    decision='NEED_MODEL',allowed=None,source='model',code='NEED_MODEL',
+                    reason=f'未命中快速规则，将按档位 `{pol["reviewProfile"]}` 送交审核模型判定。',
+                    allowedScope=', '.join(orbit_review.parse_lines(pol.get('writeScopes',''),split_commas=True)),
+                    suggestion='',
+                )
+            return dict(
+                decision='ALLOW_FAST' if dec.allowed else 'DENY_FAST',
+                allowed=dec.allowed,source=dec.source,code=dec.code,
+                reason=dec.reason,allowedScope=dec.allowed_scope,suggestion=dec.suggestion,
+            )
         if f.policy['files']=='off':
             raise PermissionError('文件访问已关闭')
-        op=d['op']
         if op=='branch':
             return dict(text=f.git(op))
         if op=='history':
@@ -105,9 +134,11 @@ class Runtime:
             return dict(text=f.run(op,{},None,None))
         raise ValueError('未知请求')
 
-    def edit(self,name,args,event):
+    def edit(self,name,args,event,mode='human'):
         def approve(diff):
-            event.update(diff=diff,note='仅本次变更，确认后生效。')
+            if mode=='review' and self.files.policy.get('files')=='review' and name in ('write_file','replace_text','apply_patch'):
+                return self.a.tools._review_file(name,args,diff,event,self)
+            event.update(diff=diff,note='仅本次变更，确认后生效。',reviewSource='human')
             result=self.a.tools.confirm(event)
             self.a.check()
             return result

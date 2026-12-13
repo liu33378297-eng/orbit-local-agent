@@ -383,9 +383,10 @@ class BudgetTests(unittest.TestCase):
         self.agent.native(exact_b['messages'], exact_b, tools=funcs)
         self.assertGreater(self.s['compressed'], 0)
         self.assertEqual(self.t.t['tokens'], 1220)
-        self.assertEqual(exact_b['max_tokens'], 238)
-        self.assertEqual(captured_exact[0]['max_tokens'], 238)
-        self.assertLessEqual(captured_exact[0]['reasoning_budget'], 110)
+        self.assertEqual(exact_b['max_tokens'], 1800 - exact_b['input_tokens'])
+        self.assertGreater(exact_b['max_tokens'], 128)
+        self.assertEqual(captured_exact[0]['max_tokens'], exact_b['max_tokens'])
+        self.assertLessEqual(captured_exact[0]['reasoning_budget'], exact_b['max_tokens'] - 128)
         self.assertGreaterEqual(captured_exact[0]['max_tokens'] - captured_exact[0]['reasoning_budget'], 128)
 
         # Both native and schema step() paths recompute budget after compression and sync thinking
@@ -394,7 +395,7 @@ class BudgetTests(unittest.TestCase):
                 self.setUp()
                 self.t.live = True
                 self.t.start = time.monotonic()
-                self.t.t['limits']['tokens'] = 3000
+                self.t.t['limits']['tokens'] = 3150
                 self.t.t['tokens'] = 0
                 self.s['active'] = dict(ctx=4096, engine='ROCm 2.86.1', model='local')
                 self.s['capability'] = cap
@@ -442,7 +443,7 @@ class BudgetTests(unittest.TestCase):
                 self.assertEqual(len(sent_bodies), 1)
                 sent = sent_bodies[0]
                 in_toks = self.agent.size(json.dumps([sent['messages'], sent.get('tools', [])], ensure_ascii=False)) + 48
-                self.assertEqual(sent['max_tokens'], 1800 - in_toks)
+                self.assertEqual(sent['max_tokens'], 1950 - in_toks)
                 if sent['max_tokens'] <= 128:
                     self.assertEqual(sent['reasoning_budget'], 0)
                     self.assertEqual(sent['chat_template_kwargs'], {'enable_thinking': False})
@@ -686,6 +687,308 @@ class BudgetTests(unittest.TestCase):
         in_toks = self.agent.size(json.dumps([resumed_dec['messages'], resumed_dec.get('tools', [])], ensure_ascii=False)) + 48
         self.assertEqual(resumed_dec['max_tokens'], 1500 - in_toks)
         self.assertGreaterEqual(resumed_dec['max_tokens'] - resumed_dec['reasoning_budget'], 128)
+
+    def test_validation_passed_triggers_slim_wrap_up_under_soft_token_budget(self):
+        import sys
+        pkg = self.root / 'pkg'
+        pkg.mkdir()
+        (pkg / '__init__.py').write_text('', encoding='utf8')
+        (pkg / 'calc.py').write_text('def add(a, b):\n    return a - b\n', encoding='utf8')
+        (pkg / 'test_calc.py').write_text(
+            'import unittest\nfrom pkg.calc import add\n'
+            'class T(unittest.TestCase):\n'
+            '    def test_add(self):\n'
+            '        self.assertEqual(add(2, 3), 5)\n',
+            encoding='utf8',
+        )
+        cmd = f"& '{sys.executable}' -B -m unittest discover -s pkg -v"
+        self.agent.tools.confirm = lambda e: True
+        orig_run = self.agent.tools.run
+
+        for cap in ('native', 'schema'):
+            with self.subTest(capability=cap):
+                (pkg / 'calc.py').write_text('def add(a, b):\n    return a - b\n', encoding='utf8')
+                self.t.t = None
+                self.s['capability'] = cap
+                self.s['history'] = [
+                    {'role': 'user', 'content': 'OLD_HISTORY_NOISE ' * 40},
+                    {'role': 'assistant', 'content': 'OLD_HISTORY_NOISE ' * 40},
+                ]
+                self.s['rules'] = 'RULES_BLOAT ' * 30
+                self.s['sampling'] = providers.sampling({'maxOutput': 512, 'reasoningEffort': 'off'})
+                seen_bodies = []
+                terminal_execs = []
+
+                def spy_run(name, args, mode, *rest, **kw):
+                    if name == 'terminal':
+                        terminal_execs.append(args.get('command'))
+                    return orig_run(name, args, mode, *rest, **kw)
+
+                self.agent.tools.run = spy_run
+
+                def fake_req(path, body, timeout):
+                    props = (((body.get('response_format') or {}).get('json_schema') or {}).get('schema') or {}).get('properties') or {}
+                    if 'steps' in props:
+                        seen_bodies.append(('plan', deepcopy(body)))
+                        return json_response({'choices': [{'finish_reason': 'stop', 'message': {'content': '{"steps":["fix","test","answer"]}'}}], 'usage': {'total_tokens': 200}})
+                    if 'pass' in props:
+                        seen_bodies.append(('verify', deepcopy(body)))
+                        return json_response({'choices': [{'finish_reason': 'stop', 'message': {'content': '{"pass":true,"feedback":"verified"}'}}], 'usage': {'total_tokens': 120}})
+                    seen_bodies.append(('decision', deepcopy(body)))
+                    dec_n = sum(1 for k, _ in seen_bodies if k == 'decision')
+                    if dec_n == 1:
+                        # Edit calc.py
+                        args_json = json.dumps({'path': 'pkg/calc.py', 'old': 'return a - b', 'new': 'return a + b'})
+                        if cap == 'native':
+                            return sse_response([
+                                {'choices': [{'delta': {'tool_calls': [{'index': 0, 'function': {'name': 'replace_text', 'arguments': args_json}}]}}]},
+                                {'choices': [{'delta': {}, 'finish_reason': 'tool_calls'}], 'usage': {'total_tokens': 1500}},
+                            ])
+                        return json_response({'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps({'action': 'replace_text', 'input': 'pkg/calc.py', 'body': json.dumps({'old': 'return a - b', 'new': 'return a + b'})})}}], 'usage': {'total_tokens': 1500}})
+                    if dec_n == 2:
+                        # Run registered validation command; exhaust remaining soft token budget deterministically (300 left < normal input)
+                        if cap == 'native':
+                            return sse_response([
+                                {'choices': [{'delta': {'tool_calls': [{'index': 0, 'function': {'name': 'terminal', 'arguments': json.dumps({'command': cmd})}}]}}]},
+                                {'choices': [{'delta': {}, 'finish_reason': 'tool_calls'}], 'usage': {'total_tokens': 2000}},
+                            ])
+                        return json_response({'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps({'action': 'terminal', 'input': cmd, 'body': ''})}}], 'usage': {'total_tokens': 2000}})
+                    # Dec 3: slim wrap-up final answer (no tools, no history)
+                    if cap == 'native':
+                        return sse_response([
+                            {'choices': [{'delta': {'content': '已修复 pkg/calc.py 并通过全部单测。'}}]},
+                            {'choices': [{'delta': {}, 'finish_reason': 'stop'}], 'usage': {'total_tokens': 450}},
+                        ])
+                    return json_response({'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps({'action': 'answer', 'input': '已修复 pkg/calc.py 并通过全部单测。', 'body': ''})}}], 'usage': {'total_tokens': 450}})
+
+                self.agent.request = fake_req
+                # Limit 4000: after plan(200)+dec1(1500)+dec2(2000)=3700, only 300 tokens remain (< normal prompt+history+tools)
+                self.t.run('修复 add 函数', 'human', {'rounds': 8, 'tools': 8, 'tokens': 4000}, validation=cmd)
+
+                self.assertEqual(self.t.t['status'], '已完成')
+                self.assertTrue(self.t.t['wrapUpUsed'])
+                self.assertIsNone(self.t.t['budgetPause'])
+                self.assertEqual(terminal_execs, [cmd])
+                wrap_dec = [b for k, b in seen_bodies if k == 'decision'][-1]
+                wrap_verify = [b for k, b in seen_bodies if k == 'verify'][-1]
+                self.assertNotIn('tools', wrap_dec)
+                self.assertNotIn('OLD_HISTORY_NOISE', json.dumps(wrap_dec, ensure_ascii=False))
+                self.assertNotIn('OLD_HISTORY_NOISE', json.dumps(wrap_verify, ensure_ascii=False))
+                self.assertIn('Validation command passed', json.dumps(wrap_dec, ensure_ascii=False))
+                self.assertIn('pkg/calc.py', json.dumps(wrap_dec, ensure_ascii=False))
+
+    def test_budget_exhaustion_without_valid_validation_pauses_with_diagnostics(self):
+        pkg = self.root / 'pkg'
+        pkg.mkdir(exist_ok=True)
+        (pkg / '__init__.py').write_text('', encoding='utf8')
+        (pkg / 'calc.py').write_text('def add(a, b):\n    return a + b\n', encoding='utf8')
+        (pkg / 'test_calc.py').write_text('import unittest\n', encoding='utf8')
+        cmd = 'python -B -m unittest discover -s pkg -v'
+        self.s['capability'] = 'native'
+        self.s['rules'] = 'RULES_TEXT ' * 20
+        self.s['sampling'] = providers.sampling({'maxOutput': 512, 'reasoningEffort': 'off'})
+        self.agent.tools.confirm = lambda e: True
+
+        # 1) Pass validation on V1, then edit test_calc.py -> V2 and exhaust token budget: MUST pause, never bypass validation
+        real_run = self.agent.tools.run
+        self.agent.tools.run = lambda name, args, mode, *r, **kw: '退出码 0\nOK' if name == 'terminal' else real_run(name, args, mode, *r, **kw)
+
+        def req_stale(path, body, timeout):
+            props = (((body.get('response_format') or {}).get('json_schema') or {}).get('schema') or {}).get('properties') or {}
+            if 'steps' in props:
+                return json_response({'choices': [{'finish_reason': 'stop', 'message': {'content': '{"steps":["validate","edit"]}'}}], 'usage': {'total_tokens': 100}})
+            dec_n = len(self.t.t['log'])
+            if dec_n == 0:
+                return sse_response([
+                    {'choices': [{'delta': {'tool_calls': [{'index': 0, 'function': {'name': 'terminal', 'arguments': json.dumps({'command': cmd})}}]}}]},
+                    {'choices': [{'delta': {}, 'finish_reason': 'tool_calls'}], 'usage': {'total_tokens': 1200}},
+                ])
+            return sse_response([
+                {'choices': [{'delta': {'tool_calls': [{'index': 0, 'function': {'name': 'write_file', 'arguments': json.dumps({'path': 'pkg/test_calc.py', 'content': 'import unittest\n# modified\n'})}}]}}]},
+                {'choices': [{'delta': {}, 'finish_reason': 'tool_calls'}], 'usage': {'total_tokens': 2500}},
+            ])
+
+        self.agent.request = req_stale
+        self.t.run('校验后改测试再耗尽预算', 'human', {'rounds': 8, 'tools': 8, 'tokens': 4000}, validation=cmd)
+        self.assertEqual(self.t.t['status'], '已暂停')
+        self.assertIsNone(self.t.t['pending'])
+        self.assertIsNotNone(self.t.t['budgetPause'])
+        self.assertFalse(self.t.t['budgetPause']['validationPassed'])
+        self.assertEqual(self.t.t['budgetPause']['validationState'], '工作区已变更，旧结果失效')
+        self.assertIn('剩余额度', self.t.t['reason'])
+        self.assertIn('工作区已变更，旧结果失效', self.t.t['reason'])
+
+        # 2) Even when validation passed, exhausting limits.tokens + WRAP_UP_ALLOWANCE pauses with full diagnostics
+        self.t.t = None
+        (pkg / 'calc.py').write_text('def add(a, b):\n    return a + b\n', encoding='utf8')
+        def req_over_wrap(path, body, timeout):
+            props = (((body.get('response_format') or {}).get('json_schema') or {}).get('schema') or {}).get('properties') or {}
+            if 'steps' in props:
+                return json_response({'choices': [{'finish_reason': 'stop', 'message': {'content': '{"steps":["validate","answer"]}'}}], 'usage': {'total_tokens': 100}})
+            if not self.t.t['log']:
+                return sse_response([
+                    {'choices': [{'delta': {'tool_calls': [{'index': 0, 'function': {'name': 'terminal', 'arguments': json.dumps({'command': cmd})}}]}}]},
+                    {'choices': [{'delta': {}, 'finish_reason': 'tool_calls'}], 'usage': {'total_tokens': 1200}},
+                ])
+            return sse_response([
+                {'choices': [{'delta': {'content': 'oversized'}}]},
+                {'choices': [{'delta': {}, 'finish_reason': 'stop'}], 'usage': {'total_tokens': 8000}},
+            ])
+
+        self.agent.request = req_over_wrap
+        self.t.run('连收尾缓冲也耗尽', 'human', {'rounds': 8, 'tools': 8, 'tokens': 4000}, validation=cmd)
+        self.assertEqual(self.t.t['status'], '已暂停')
+        self.assertIsNotNone(self.t.t['budgetPause'])
+        self.assertTrue(self.t.t['budgetPause']['validationPassed'])
+        self.assertEqual(self.t.t['budgetPause']['validationState'], '当前版本已通过')
+        self.assertIn('剩余额度', self.t.t['reason'])
+        self.assertIn('当前版本已通过', self.t.t['reason'])
+
+
+class UnlimitedBudgetTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.addCleanup(setattr, orbit_tools, 'WORK', orbit_tools.WORK)
+        orbit_tools.WORK = self.root
+        self.db = {}
+        self.s = dict(
+            history=[],
+            memory='',
+            workspace=str(self.root),
+            active=dict(ctx=8192, engine='ROCm 2.86.1', model='local'),
+            capability='native',
+            sessionId='unlimited-demo',
+            sampling=providers.sampling({'maxOutput': 1024, 'reasoningEffort': 'off'}),
+            policy=dict(files='confirm', shell='host', git=False, prompt='', replacePrompt=False, domains='', snapshot=''),
+        )
+        self.lib = SimpleNamespace(p={'id': 'unlimited-proj', 'policy': dict(self.s['policy'])}, flush=lambda: None)
+        self.agent = Agent(
+            self.s,
+            threading.RLock(),
+            lambda: None,
+            None,
+            lambda k, d: deepcopy(self.db.get(k, d)),
+            lambda k, v: self.db.update({k: deepcopy(v)}),
+        )
+        self.agent.size = orbit_context.estimate
+        self.agent.tools.confirm = lambda e: True
+        self.rt = Runtime(
+            self.agent,
+            self.lib,
+            lambda k, d: deepcopy(self.db.get(k, d)),
+            lambda k, v: self.db.update({k: deepcopy(v)}),
+        )
+        self.addCleanup(self.rt.close)
+        self.t = self.rt.tasks
+
+    def test_limits_validation_zero_and_defaults(self):
+        from orbit_tasks import DEFAULTS, MAXIMUM, limits
+        self.assertEqual(limits({}), DEFAULTS)
+        self.assertEqual(limits({'rounds': 0, 'tools': 0, 'seconds': 0, 'tokens': 0}), {'rounds': 0, 'tools': 0, 'seconds': 0, 'tokens': 0})
+        self.assertEqual(limits({'tokens': 0}), {**DEFAULTS, 'tokens': 0})
+        for bad in ({'rounds': -1}, {'tools': True}, {'seconds': 1.5}, {'tokens': MAXIMUM['tokens'] + 1}):
+            with self.assertRaises(ValueError):
+                limits(bad)
+
+    def test_unlimited_long_task_exceeds_defaults_and_triggers_handoff(self):
+        for i in range(18):
+            (self.root / f'f{i}.txt').write_text(f'file-{i}: ' + ('abcdef0123456789\n' * 12), encoding='utf8')
+        seen_timeouts = []
+        idx = {'i': 0}
+
+        def req(path, body, timeout):
+            seen_timeouts.append(timeout)
+            props = (((body.get('response_format') or {}).get('json_schema') or {}).get('schema') or {}).get('properties') or {}
+            if 'steps' in props:
+                return json_response({'choices': [{'finish_reason': 'stop', 'message': {'content': '{"steps":["read 18 files","answer"]}'}}], 'usage': {'total_tokens': 300}})
+            if 'modifiedFiles' in props:
+                return json_response({'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps({
+                    'modifiedFiles': [],
+                    'latestValidation': '未运行已登记验证命令',
+                    'currentProgress': '正在连续读取文件',
+                    'nextSteps': ['继续读取并收尾'],
+                    'avoidRepeat': ['勿重读已读文件'],
+                    'summary': '已整理前序文件交接摘要',
+                })}}], 'usage': {'total_tokens': 400}})
+            if 'pass' in props:
+                return json_response({'choices': [{'finish_reason': 'stop', 'message': {'content': '{"pass":true,"feedback":"ok"}'}}], 'usage': {'total_tokens': 200}})
+            cur = idx['i']
+            idx['i'] += 1
+            if cur < 18:
+                return sse_response([
+                    {'choices': [{'delta': {'tool_calls': [{'index': 0, 'id': f'tc_{cur}', 'function': {'name': 'read_file', 'arguments': json.dumps({'path': f'f{cur}.txt', 'start': 1, 'lines': 20})}}]}}]},
+                    {'choices': [{'delta': {}, 'finish_reason': 'tool_calls'}], 'usage': {'total_tokens': 3500}},
+                ])
+            return sse_response([
+                {'choices': [{'delta': {'content': '已完成全部 18 个文件读取，总计超默认预算仍顺利完工。'}}]},
+                {'choices': [{'delta': {}, 'finish_reason': 'stop'}], 'usage': {'total_tokens': 500}},
+            ])
+
+        self.agent.request = req
+        self.s['active']['ctx'] = 4096
+        self.t.run('逐一读取 f0..f17', 'human', {'rounds': 0, 'tools': 0, 'seconds': 0, 'tokens': 0})
+        self.assertEqual(self.t.t['status'], '已完成')
+        self.assertGreater(self.t.t['rounds'], 16)
+        self.assertGreater(self.t.t['tools'], 12)
+        self.assertGreater(self.t.t['tokens'], 48000)
+        self.assertIsNone(self.t._token_left())
+        self.assertTrue(all(isinstance(tm, (int, float)) and tm > 0 for tm in seen_timeouts))
+        self.assertIsInstance(self.t.t.get('handoffSummary'), dict)
+
+    def test_unlimited_keeps_loop_guard_and_resume_lifts_finite_pause(self):
+        (self.root / 'dup.txt').write_text('hello\n', encoding='utf8')
+
+        # 1) Unlimited still pauses on repeat read_file loop
+        def loop_req(path, body, timeout):
+            props = (((body.get('response_format') or {}).get('json_schema') or {}).get('schema') or {}).get('properties') or {}
+            if 'steps' in props:
+                return json_response({'choices': [{'finish_reason': 'stop', 'message': {'content': '{"steps":["read","done"]}'}}], 'usage': {'total_tokens': 100}})
+            return sse_response([
+                {'choices': [{'delta': {'tool_calls': [{'index': 0, 'id': 'dup', 'function': {'name': 'read_file', 'arguments': '{"path":"dup.txt","start":1,"lines":10}'}}]}}]},
+                {'choices': [{'delta': {}, 'finish_reason': 'tool_calls'}], 'usage': {'total_tokens': 200}},
+            ])
+
+        self.agent.request = loop_req
+        self.t.run('测试防死循环', 'human', {'rounds': 0, 'tools': 0, 'seconds': 0, 'tokens': 0})
+        self.assertEqual(self.t.t['status'], '已暂停')
+        self.assertIn('重复操作', self.t.t['reason'])
+
+        # 2) Finite budget pause -> resume with {rounds:0,tools:0,seconds:0,tokens:0} succeeds
+        self.t.t = None
+        (self.root / 'a.txt').write_text('A\n', encoding='utf8')
+        (self.root / 'b.txt').write_text('B\n', encoding='utf8')
+        (self.root / 'c.txt').write_text('C\n', encoding='utf8')
+        step = {'n': 0}
+
+        def resume_req(path, body, timeout):
+            props = (((body.get('response_format') or {}).get('json_schema') or {}).get('schema') or {}).get('properties') or {}
+            if 'steps' in props:
+                return json_response({'choices': [{'finish_reason': 'stop', 'message': {'content': '{"steps":["read files","answer"]}'}}], 'usage': {'total_tokens': 100}})
+            if 'pass' in props:
+                return json_response({'choices': [{'finish_reason': 'stop', 'message': {'content': '{"pass":true,"feedback":"ok"}'}}], 'usage': {'total_tokens': 100}})
+            n = step['n']
+            step['n'] += 1
+            if n < 3:
+                return sse_response([
+                    {'choices': [{'delta': {'tool_calls': [{'index': 0, 'id': f'r_{n}', 'function': {'name': 'read_file', 'arguments': json.dumps({'path': f"{'abc'[n]}.txt", 'start': 1, 'lines': 10})}}]}}]},
+                    {'choices': [{'delta': {}, 'finish_reason': 'tool_calls'}], 'usage': {'total_tokens': 300}},
+                ])
+            return sse_response([
+                {'choices': [{'delta': {'content': '放行恢复完成。'}}]},
+                {'choices': [{'delta': {}, 'finish_reason': 'stop'}], 'usage': {'total_tokens': 150}},
+            ])
+
+        self.agent.request = resume_req
+        self.t.run('有限预算转放行恢复', 'human', {'rounds': 2, 'tools': 2, 'seconds': 60, 'tokens': 8000})
+        self.assertEqual(self.t.t['status'], '已暂停')
+        self.assertIn('轮次预算耗尽', self.t.t['reason'])
+
+        self.t.run('有限预算转放行恢复', 'human', {'rounds': 0, 'tools': 0, 'seconds': 0, 'tokens': 0}, resume=True)
+        self.assertEqual(self.t.t['status'], '已完成')
+        self.assertGreater(self.t.t['rounds'], 2)
+        self.assertEqual(self.t.t['limits'], {'rounds': 0, 'tools': 0, 'seconds': 0, 'tokens': 0})
 
 
 if __name__ == '__main__':

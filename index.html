@@ -48,8 +48,10 @@ button.plain:hover{color:var(--text);background:var(--bg-hover)}
 /* App Shell */
 #appShell{height:100vh;height:100dvh;display:flex;flex-direction:column;min-width:0}
 #chatView{flex:1;min-height:0;display:grid;grid-template-columns:var(--left-w,260px) 4px minmax(0,1fr)}
-#chatView.sidebar-collapsed{grid-template-columns:0 0 minmax(0,1fr)}
-#chatView.sidebar-collapsed #library,#chatView.sidebar-collapsed #resizerLeft{display:none}
+@media(min-width:861px){
+ #chatView.sidebar-collapsed{grid-template-columns:minmax(0,1fr)}
+ #chatView.sidebar-collapsed #library,#chatView.sidebar-collapsed #resizerLeft{display:none}
+}
 .resizer{width:4px;cursor:col-resize;background:transparent;transition:background .15s}
 .resizer:hover{background:var(--green)}
 
@@ -140,7 +142,7 @@ html[data-theme="light"] .ext-banner.err{background:#fef2f2;color:#7f1d1d;border
 .turn button{padding:2px 6px;font-size:11px}
 
 /* Floating Composer Card (LM Studio / Bionic style) */
-#form{max-width:860px;width:calc(100% - 40px);margin:4px auto 16px;background:var(--bg-card);border:1px solid var(--line);border-radius:18px;padding:10px 14px;box-shadow:var(--shadow)}
+#form{flex-shrink:0;max-width:860px;width:calc(100% - 40px);margin:4px auto 16px;background:var(--bg-card);border:1px solid var(--line);border-radius:18px;padding:10px 14px;box-shadow:var(--shadow)}
 #form:focus-within{border-color:var(--green)}
 #input{border:none;background:transparent;padding:4px 2px 8px;width:100%;resize:vertical;min-height:48px;max-height:220px;line-height:1.55}
 #input:focus-visible{outline:0}
@@ -148,22 +150,28 @@ html[data-theme="light"] .ext-banner.err{background:#fef2f2;color:#7f1d1d;border
 .composer-btn{padding:5px 10px;font-size:12px;border-radius:999px;background:var(--bg-elev);border:1px solid var(--line-soft);color:var(--muted)}
 .composer-btn:hover{color:var(--text);background:var(--bg-hover)}
 #quickModelBtn{max-width:250px;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
-#contextButton{font-size:12px;padding:5px 10px;border-radius:999px;background:var(--accent-soft);color:var(--green);border:0}
+#contextButton{font-size:12px;padding:5px 10px;border-radius:999px;background:var(--accent-soft);color:var(--green);border:1px solid transparent;white-space:nowrap}
+#contextButton.ctx-warn{color:var(--warn);border-color:var(--warn)}
+#contextButton.ctx-over{color:var(--err);border-color:var(--err)}
 #send{width:32px;height:32px;padding:0;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;font-weight:700}
 #attachment,#textAttachment{padding:6px 8px;margin-bottom:6px;background:var(--bg-elev);border-radius:10px}
 #picture{max-width:96px;max-height:54px;border-radius:6px}
 .attach-warn{display:block;color:var(--warn);font-size:12px;margin:4px 0}
 
 /* Pause Card */
-.pause-card{max-width:860px;width:calc(100% - 40px);margin:0 auto 10px;padding:12px 14px;border:1px solid #92400e;background:#2a2015;color:#f3e8d8;border-radius:14px;font-size:13px}
+.pause-card{flex:0 1 auto;min-height:0;max-height:62vh;max-height:min(62dvh,calc(100% - 140px));overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;max-width:860px;width:calc(100% - 40px);margin:0 auto 10px;padding:12px 14px;border:1px solid #92400e;background:#2a2015;color:#f3e8d8;border-radius:14px;font-size:13px}
 html[data-theme="light"] .pause-card{border-color:#e5b88a;background:#fff8ef;color:#1f2937}
 .pause-card .row{flex-wrap:wrap;gap:8px;margin-top:8px}
 .pause-badge{padding:2px 8px;border-radius:999px;background:#422c0d;color:#fcd34d;font-weight:650;font-size:12px}
 .pause-goal,.pause-reason,.pause-last{margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere}
-.pause-reason{color:#fca5a5;font-weight:550}
+.pause-reason{color:#fca5a5;font-weight:550;max-height:110px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 html[data-theme="light"] .pause-reason{color:#9c3221}
-.pause-last{background:var(--code-bg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;max-height:110px;overflow:auto;font-family:Consolas,monospace;font-size:12px}
-.pause-pending{margin-top:6px;padding:6px 9px;border-radius:8px;background:#471917;color:#fca5a5;font-size:12px}
+.pause-last{background:var(--code-bg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;max-height:180px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;font-family:Consolas,monospace;font-size:12px}
+.pause-pending{margin-top:6px;padding:6px 9px;border-radius:8px;background:#471917;color:#fca5a5;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:84px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.pause-fold{margin-top:8px;border:1px solid var(--line);border-radius:10px;background:var(--code-bg);padding:6px 10px}
+.pause-fold>summary{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text);user-select:none}
+.pause-fold-hint{margin-left:auto;color:var(--muted);font-weight:450;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:72%}
+.pause-scroll{max-height:180px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;margin:6px 0 2px;padding:7px 9px;border:1px solid var(--line-soft);border-radius:8px;background:var(--bg-card);font-size:12px;line-height:1.55}
 
 /* Studio / Terminal / Context Drawers */
 #studio,#contextPane,#terminal{flex:1;min-height:0;overflow:auto;padding:20px;scrollbar-width:thin}
@@ -209,6 +217,64 @@ html[data-theme="light"] .tok-kw{color:#0b5cad}.html[data-theme="light"] .tok-st
 .md-table th,.md-table td{border:1px solid var(--line);padding:6px 9px;text-align:left}
 .reasoning-card,.tool-card{margin:8px 0;padding:8px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg-card)}
 .reasoning-card pre{margin:6px 0 0;font-size:12px;color:var(--muted)}
+
+/* Inline Agent Timeline & Foldable User Task Card */
+.bubble.user.has-task-card{width:min(100%,680px);white-space:normal}
+.task-user-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.task-user-badge{padding:2px 7px;border-radius:999px;background:var(--accent-soft);color:var(--green);font-size:11px;font-weight:650;flex-shrink:0}
+.task-user-title{font-weight:600;font-size:13px;flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.task-user-meta{font-size:11px;color:var(--muted);flex-shrink:0}
+.task-user-toggle{padding:2px 8px;font-size:11px;border-radius:999px;background:var(--bg-card);border:1px solid var(--line);color:var(--text);flex-shrink:0}
+.task-user-toggle:hover{background:var(--bg-hover)}
+.task-user-body{margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--bg-card);border:1px solid var(--line-soft);max-height:220px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.55}
+.task-user-notes{margin-top:6px;display:flex;flex-direction:column;gap:4px}
+.task-user-note{font-size:12px;padding:4px 8px;border-radius:6px;background:var(--accent-soft);color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere}
+
+.task-timeline{margin:4px 0 12px;display:flex;flex-direction:column;gap:6px;white-space:normal}
+.tl-header{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg-elev);font-size:12px}
+.tl-status{padding:2px 8px;border-radius:999px;font-weight:650;font-size:11px;flex-shrink:0}
+.tl-status.running{background:var(--accent-soft);color:var(--green)}
+.tl-status.paused{background:#422c0d;color:#fcd34d}
+.tl-status.cancelled{background:var(--bg-card);color:var(--muted);border:1px solid var(--line)}
+.tl-status.done{background:var(--accent-soft);color:var(--green)}
+html[data-theme="light"] .tl-status.paused{background:#fef3c7;color:#92400e}
+.tl-summary{color:var(--text);font-weight:500;flex:1;min-width:160px;overflow-wrap:anywhere}
+.tl-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.tl-btn{padding:3px 9px;font-size:11px;border-radius:999px;background:var(--bg-card);border:1px solid var(--line);color:var(--muted)}
+.tl-btn:hover{color:var(--text);background:var(--bg-hover)}
+.tl-steps{display:flex;flex-direction:column;gap:4px}
+.tl-node{border:1px solid var(--line-soft);border-radius:9px;background:var(--bg-card);overflow:hidden}
+.tl-node>summary{display:flex;align-items:center;gap:7px;padding:6px 10px;font-size:12px;font-weight:500;color:var(--text);user-select:none;list-style:none}
+.tl-node>summary::-webkit-details-marker{display:none}
+.tl-node>summary:hover{background:var(--bg-hover)}
+.tl-icon{width:16px;height:16px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex-shrink:0}
+.tl-icon.ok{background:#123c28;color:#86efac}
+.tl-icon.warn{background:#422c0d;color:#fcd34d}
+.tl-icon.err{background:#471917;color:#fca5a5}
+.tl-icon.pending{background:var(--accent-soft);color:var(--green)}
+.tl-icon.think{background:var(--bg-elev);color:var(--muted);border:1px solid var(--line-soft)}
+.tl-icon.handoff{background:var(--accent-soft);color:var(--green)}
+html[data-theme="light"] .tl-icon.ok{background:#d2f6de;color:#125636}
+html[data-theme="light"] .tl-icon.warn{background:#fef3c7;color:#92400e}
+html[data-theme="light"] .tl-icon.err{background:#ffe2de;color:#8b2416}
+.tl-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tl-hint{margin-left:auto;color:var(--muted);font-size:11px;font-weight:400;flex-shrink:0;white-space:nowrap}
+.tl-chev{color:var(--muted);font-size:10px;flex-shrink:0;transition:transform .12s}
+.tl-node[open]>summary .tl-chev{transform:rotate(90deg)}
+.tl-body{margin:0 10px 8px 32px;padding:8px 10px;border-left:2px solid var(--line);border-radius:0 8px 8px 0;background:var(--code-bg);max-height:230px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.tl-body pre{margin:4px 0 0;padding:6px 8px;max-height:none;border:0;background:transparent;font-size:12px}
+.tl-plan-list{margin:0;padding-left:18px;font-size:12px;line-height:1.6}
+.tl-plan-item.done{color:var(--green)}
+.tl-plan-item.curr{font-weight:650;color:var(--text)}
+.tl-pause-inline{margin-top:4px;padding:11px 13px;border:1px solid #92400e;background:#2a2015;color:#f3e8d8;border-radius:12px;font-size:13px}
+html[data-theme="light"] .tl-pause-inline{border-color:#e5b88a;background:#fff8ef;color:#1f2937}
+.tl-pause-inline .row{flex-wrap:wrap;gap:8px;margin-top:8px}
+.tl-live-note{font-size:12px;color:var(--muted);padding:2px 4px}
+@media (max-width:720px){
+ .tl-header{padding:6px 9px}
+ .tl-body{margin-left:12px;max-height:190px}
+ .tl-pause-inline{padding:9px 10px}
+}
 .tool-badge{padding:2px 7px;border-radius:999px;font-size:11px;font-weight:600;background:var(--bg-elev);color:var(--text)}
 .tool-badge.ok{background:#143d2c;color:#86efac}.tool-badge.deny{background:#422c0d;color:#fcd34d}.tool-badge.err{background:#471917;color:#fca5a5}
 html[data-theme="light"] .tool-badge.ok{background:#daf5e8;color:#0b6b43}
@@ -350,24 +416,30 @@ dialog p{margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}
  <div class="tools" id="tools">
   <div class="tools-inner">
    <label><input id="agent" type="checkbox"> Agent</label>
-   <span class="muted">终端权限</span>
-   <select id="mode" aria-label="终端权限"><option value="human">人工审核</option><option value="review">模型审核</option><option value="explain">模型解释命令</option><option value="allow">放行</option></select>
+   <span class="muted">审核模式</span>
+   <select id="mode" aria-label="审核模式"><option value="human">人工审核</option><option value="review">模型审核</option><option value="explain">模型解释命令</option><option value="allow">放行</option></select>
    <span id="policy"></span>
   </div>
  </div>
 
  <div id="studio" hidden><div class="panel-inner">
   <section id="taskPanel" hidden>
-   <div class="row"><h2>执行计划</h2><small id="taskStats"></small></div>
-   <p id="taskGoal"></p><div id="plan"></div><p id="taskReason"></p>
+   <div class="row"><h2>任务预算与明细</h2><small id="taskStats"></small></div>
+   <small class="muted" style="display:block;margin:-4px 0 8px">Agent 执行时间线与暂停恢复已在对话流中内联显示；此面板用于查看原始任务卡、完整日志、执行计划及调整预算。</small>
+   <div id="taskProgress" class="muted" hidden></div>
+   <p id="taskReason"></p>
    <div class="row"><button id="pauseTask">步骤结束后暂停</button><button class="primary" id="resumeTask">继续执行</button><button id="discardTask">取消任务</button></div>
    <div class="row"><input id="guidance" placeholder="补充指令，下一步生效" maxlength="2000"><button id="injectTask">补充指令</button></div>
-   <h3>任务预算</h3><small>勾选对话中的 Agent 后发送目标。继续执行时可调高总预算。</small>
-   <div class="row half"><label>轮数<input type="number" id="rounds" value="16" min="1" max="120"></label><label>工具次数<input type="number" id="toolsLimit" value="12" min="1" max="100"></label><label>秒数<input type="number" id="seconds" value="600" min="1" max="7200"></label><label>Tokens<input type="number" id="tokens" value="48000" min="1" max="2000000"></label></div>
+   <div id="plan"></div>
+   <details id="taskGoalBox" class="pause-fold"><summary><span>原始任务卡</span><small id="taskGoalSummary" class="pause-fold-hint"></small></summary><pre id="taskGoal" class="pause-scroll"></pre></details>
+   <h3>任务预算</h3>
+   <label class="check"><input type="checkbox" id="unlimitedBudget" checked> 不设限（仅记录轮数、工具、耗时与 Token）</label>
+   <small>勾选对话中的 Agent 后发送目标。默认不设限（仅记录），由防死循环保护、审核规则与「停止」按钮兜底；取消勾选可设置各维度上限（单项填 0 也表示该项不限）。</small>
+   <div class="row half"><label>轮数<input type="number" id="rounds" value="16" min="0" max="120"></label><label>工具次数<input type="number" id="toolsLimit" value="12" min="0" max="100"></label><label>秒数<input type="number" id="seconds" value="600" min="0" max="7200"></label><label>Tokens<input type="number" id="tokens" value="48000" min="0" max="2000000"></label></div>
    <pre id="decisionStream" hidden></pre><pre id="taskReasoning" hidden></pre><small id="proof"></small>
    <label>完成前验证命令（可选，逐次人工确认）<input id="validation" placeholder="例如 python -m unittest discover"></label>
    <small>按项目终端权限运行，隔离模式仅可见已选快照。退出码非零将触发修正。</small>
-   <h3>执行记录</h3><pre id="taskLog"></pre>
+   <details id="taskLogBox" class="pause-fold"><summary><span>完整日志</span><small id="taskLogSummary" class="pause-fold-hint"></small></summary><pre id="taskLog"></pre></details>
   </section>
 
   <section id="filePanel" hidden>
@@ -392,9 +464,23 @@ dialog p{margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 
   <section id="accessPanel" hidden>
    <h2>项目权限</h2><p id="accessRoot"></p>
-   <label>文件工具<select id="fileAccess"><option value="off">禁用</option><option value="read">只读</option><option value="confirm">允许读取，写入逐次确认</option></select></label>
+   <label>文件工具<select id="fileAccess"><option value="off">禁用</option><option value="read">只读</option><option value="confirm">允许读取，写入逐次确认</option><option value="review">允许读取，写入由规则+模型审核</option></select></label>
    <label>终端与网络<select id="shellAccess"><option value="off">禁用终端</option><option value="offline">Windows AppContainer · 不授予网络能力</option><option value="host">主机 · 使用当前用户的文件和网络权限</option></select></label>
    <p class="muted">隔离终端可能无法访问项目目录。主机终端不受文件工具权限限制。模型服务、Git 与 MCP 独立于终端沙箱。</p>
+   <label>审核档案（Profile）<select id="reviewProfile"><option value="readonly">只读探查（readonly）</option><option value="scoped_dev">限定目录开发（scoped_dev）</option><option value="workspace_build">构建 / 测试 / 打包（workspace_build）</option></select></label>
+   <label>允许写入范围 · 相对项目路径（每行或逗号分隔）<textarea id="writeScopes" rows="2" placeholder="例如：dist/**, src/**, reports/review.txt"></textarea></label>
+   <small>高危敏感路径（.git、mcp.json、backends.json、.env、*.pem 等）始终受硬保护，写范围设为 * 也无法绕过。</small>
+   <label>额外受保护路径（每行或逗号分隔，追加于内置敏感保护）<textarea id="protectedPaths" rows="2" placeholder="例如：secrets/**, *.sqlite"></textarea></label>
+   <details class="sub-card" style="margin:8px 0">
+    <summary>高级命令规则（commandAllow / commandDeny）</summary>
+    <label>命令放行规则（仅加速安全命令，不绕过硬红线）<textarea id="commandAllow" rows="2" placeholder="例如：pytest, npm test"></textarea></label>
+    <label>命令拦截规则（命中即规则拦截）<textarea id="commandDeny" rows="2" placeholder="例如：Remove-Item, del "></textarea></label>
+   </details>
+   <details class="sub-card" style="margin:8px 0">
+    <summary>规则预检测试（不消耗模型）</summary>
+    <div class="row" style="gap:6px"><select id="previewTool"><option value="terminal">terminal</option><option value="write_file">write_file</option><option value="replace_text">replace_text</option><option value="apply_patch">apply_patch</option><option value="mcp">mcp</option></select><input id="previewTarget" placeholder="输入命令 / 文件路径 / MCP 工具名" style="flex:1"><button type="button" id="testReviewRule">测试规则</button></div>
+    <pre id="previewReviewResult" hidden style="margin-top:8px"></pre>
+   </details>
    <label class="check"><input type="checkbox" id="trustGit"> 信任仓库并启用主机 Git 操作</label>
    <label>隔离终端快照 · 每行一个项目相对文件名<textarea id="snapshotPaths" rows="3" placeholder="src/main.py"></textarea></label>
    <small>新终端会复制选定文件到 work:\，修改不会写回原项目。关闭后移除副本。</small>
@@ -421,12 +507,18 @@ dialog p{margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}
   <div id="messages"></div>
   <section id="pauseCard" class="pause-card" hidden>
    <div class="row" style="margin-top:0"><span class="pause-badge">任务已暂停</span><b id="pauseTaskMeta"></b><small class="push" id="pauseBudget"></small></div>
-   <div class="pause-goal" id="pauseGoal"></div>
    <div class="pause-reason" id="pauseReason"></div>
    <div class="pause-pending" id="pausePending" hidden></div>
-   <div class="pause-last" id="pauseLastResult" hidden></div>
    <div class="row"><input id="pauseGuidance" placeholder="补充指令（下一步生效）" maxlength="2000" style="flex:1"><button type="button" id="pauseInject">补充指令</button></div>
    <div class="row"><button type="button" class="primary" id="pauseResume">继续执行</button><button type="button" id="pauseCancel">取消任务</button><button type="button" id="pauseCopyGoal">复制目标到草稿</button><button type="button" class="plain push" id="pauseOpenTask">查看任务面板 →</button></div>
+   <details id="pauseGoalBox" class="pause-fold" hidden>
+    <summary><span>原始任务卡</span><small id="pauseGoalSummary" class="pause-fold-hint"></small></summary>
+    <div class="pause-goal pause-scroll" id="pauseGoal"></div>
+   </details>
+   <details id="pauseLogBox" class="pause-fold" hidden>
+    <summary><span>完整日志</span><small id="pauseLogSummary" class="pause-fold-hint"></small></summary>
+    <pre class="pause-last" id="pauseLastResult"></pre>
+   </details>
   </section>
   <form id="form">
    <div id="attachment" hidden><div class="row"><img id="picture" alt="当前图片"><small id="imageName"></small><button class="plain push" type="button" id="removeImage">移除</button></div></div>
@@ -701,7 +793,7 @@ dialog p{margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 <svg width="86" height="64" viewBox="0 0 122 90" fill="none"><defs><linearGradient id="grad" x2=".8" y2="1"><stop stop-color="#93c5fd"/><stop offset="1" stop-color="#2563eb"/></linearGradient></defs><circle cx="61" cy="45" r="31" fill="url(#grad)"/><g stroke="#3b82f6" stroke-width="1.6" transform="rotate(-28 61 45)"><ellipse cx="61" cy="45" rx="55" ry="15"/><ellipse cx="61" cy="45" rx="46" ry="10" opacity=".4"/><circle cx="111" cy="39" r="4" fill="#3b82f6"/></g><circle cx="18" cy="25" r="3" fill="#60a5fa"/></svg>
 <h2>开始本地对话</h2><p>左下角「设置」或右下角模型胶囊可切换模型与参数；切换引擎时当前对话会随请求一并保留。</p></div></template>
 
-<dialog id="approval"><h2 id="reviewTitle"></h2><p class="muted" id="reviewDir"></p><pre class="code" id="exact"></pre><p id="why"></p><div class="row"><button id="deny">拒绝</button><button class="primary push" id="approve">仅本次执行</button></div></dialog>
+<dialog id="approval"><h2 id="reviewTitle"></h2><p class="muted" id="reviewDir"></p><pre class="code" id="exact"></pre><p id="why"></p><input id="denyReason" placeholder="可选：告知模型拒绝原因或允许范围" maxlength="300" style="margin-top:8px"><div class="row"><button id="deny">拒绝此次调用</button><button id="denyCancel">拒绝并取消任务</button><button class="primary push" id="approve">仅本次执行</button></div></dialog>
 
 <dialog id="projectDialog"><h2 id="projectHeading">项目设置</h2>
 <label for="projectTitle">名称</label><input id="projectTitle" maxlength="100">
@@ -964,7 +1056,7 @@ function options(id,items,value){
  if(items.some(([v])=>v===value))$(id).value=value
 }
 let records='',pendingId=''
-const hints={human:'执行前展示原命令，由你逐条确认。',allow:'直接执行终端命令。主机模式具有当前用户的系统权限。',review:'模型明确放行即自动执行。模型可能误判，请确认任务来源可信。',explain:'模型解释命令的作用和风险，由你决定是否执行。'}
+const hints={human:'执行前展示原命令，由你逐条确认。',allow:'直接执行终端命令。主机模式具有当前用户的系统权限。',review:'规则预检先拦截红线与越界写入并放行只读命令，其余交由审核模型判定。',explain:'模型解释命令的作用和风险，由你决定是否执行。'}
 function policy(){
  const mode=$('mode').value
  $('policy').textContent=hints[mode]
@@ -980,7 +1072,7 @@ function describe(e){return e.name==='terminal'?e.args.command:JSON.stringify(e.
 function renderTools(){
  if(!s.events)return
  $('cwd').textContent='工作目录 · '+s.workspace
- $('folder').textContent=s.workspace+' · '+({off:'已禁用',read:'只读',confirm:'写入前需确认'}[s.policy?.files]||'')
+ $('folder').textContent=s.workspace+' · '+({off:'已禁用',read:'只读',confirm:'写入前需确认',review:'写入自动审核'}[s.policy?.files]||'')
  $('target').textContent=s.active?'已加载 · '+(s.models[s.active.model]?.name||s.active.model):'审核或解释前请先加载模型'
  if(typeof renderMemories==='function')renderMemories()
  $('contextInfo').textContent='本地已保存 '+s.history.length/2+' 轮对话。最近请求有 '+s.compressed+' 轮未逐字传入，空间足够时会摘要较早内容。'
@@ -1011,6 +1103,8 @@ function renderTools(){
   $('reviewDir').textContent=(p.scope||s.workspace)+' · 仅授权以下操作，5 分钟内有效'
   showDiff(p)
   $('why').textContent=p.note||'请核对完整命令和上方权限范围。'
+  if($('denyReason'))$('denyReason').value=''
+  if($('denyCancel'))$('denyCancel').hidden=!(s?.task&&s.task.status==='执行中')
   if(!$('approval').open)$('approval').showModal()
   $('deny').focus()
  }else if(!p){$('approval').close();pendingId=''}
@@ -1067,19 +1161,24 @@ function render(){
  updateStudio()
  $('cancel').hidden=!s.busy
  $('clear').hidden=$('chat').hidden||s.busy
- const chat=JSON.stringify([s.history,s.prompt,s.partial,s.partialReasoning||'',s.exclude])
+ const chat=typeof buildMessagesRenderKey==='function'?buildMessagesRenderKey(s,waiting):JSON.stringify([s.history,s.prompt,s.partial,s.partialReasoning||'',s.exclude])
  if(transcript!==chat){
   transcript=chat
-  let list=$('messages'), rows=[...s.history]
-  if(s.prompt)rows.push({role:'user',content:s.prompt},{role:'assistant',content:s.partial||'正在生成…',reasoning:s.partialReasoning||''})
-  let follow=list.scrollHeight-list.scrollTop-list.clientHeight<90
-  list.replaceChildren(...rows.flatMap((r,i)=>{
-   const bubble=r.role==='assistant'&&typeof renderAssistantBubble==='function'?renderAssistantBubble(r):el('div',r.content,'bubble '+r.role)
-   if(s.exclude?.includes(Math.floor(i/2)))bubble.style.opacity='.58'
-   return i%2&&i<s.history.length?[bubble,turnButtons(Math.floor(i/2))]:[bubble]
-  }))
-  if(!rows.length)list.append($('welcome').content.cloneNode(true))
-  if(follow)list.scrollTop=list.scrollHeight
+  let list=$('messages')
+  if(typeof renderChatMessages==='function'){
+   renderChatMessages(list,s,waiting,turnButtons)
+  }else{
+   let rows=[...s.history]
+   if(s.prompt)rows.push({role:'user',content:s.prompt},{role:'assistant',content:s.partial||'正在生成…',reasoning:s.partialReasoning||''})
+   let follow=list.scrollHeight-list.scrollTop-list.clientHeight<90
+   list.replaceChildren(...rows.flatMap((r,i)=>{
+    const bubble=r.role==='assistant'&&typeof renderAssistantBubble==='function'?renderAssistantBubble(r):el('div',r.content,'bubble '+r.role)
+    if(s.exclude?.includes(Math.floor(i/2)))bubble.style.opacity='.58'
+    return i%2&&i<s.history.length?[bubble,turnButtons(Math.floor(i/2))]:[bubble]
+   }))
+   if(!rows.length)list.append($('welcome').content.cloneNode(true))
+   if(follow)list.scrollTop=list.scrollHeight
+  }
  }
  if(typeof checkVisionCapability==='function')checkVisionCapability()
  if(!s.busy&&sendPending){
@@ -1179,11 +1278,12 @@ $('saveSkillDirs').onclick=()=>libraryAction('setSkillDirs',{
 })
 $('scanSkills').onclick=()=>libraryAction('scanSkills')
 $('scanPlugins').onclick=()=>libraryAction('scanPlugins')
-$('deny').onclick=()=>act('decide',{id:pendingId,approved:false})
+$('deny').onclick=()=>act('decide',{id:pendingId,approved:false,cancelTask:false,reason:$('denyReason')?.value.trim()||''})
+if($('denyCancel'))$('denyCancel').onclick=()=>act('decide',{id:pendingId,approved:false,cancelTask:true,reason:$('denyReason')?.value.trim()||''})
 $('approve').onclick=()=>act('decide',{id:pendingId,approved:true})
 $('approval').oncancel=e=>{e.preventDefault();$('deny').click()}
 $('run').onclick=()=>act('bench')
-$('agent').onchange=()=>{if(!$('agent').checked){clientNotice='';if(s)notice(s.error||'')}if(typeof checkVisionCapability==='function')checkVisionCapability()}
+$('agent').onchange=()=>{if(!$('agent').checked){clientNotice='';if(s)notice(s.error||'')}if(typeof checkVisionCapability==='function')checkVisionCapability();if(typeof renderContext==='function'&&s){if(typeof previewKey!=='undefined')previewKey='';renderContext()}}
 $('form').onsubmit=e=>{
  e.preventDefault()
  if(!s||s.busy||photoPending||!($('input').value.trim()||window.attachedText))return

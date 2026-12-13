@@ -22,10 +22,10 @@ class EmptyOutputError(InferenceError):
     pass
 
 
-def collect(response,check,publish,publish_reasoning=None,on_metrics=None,started=None):
+def collect(response,check,publish,publish_reasoning=None,on_metrics=None,started=None,on_progress=None):
     if 'application/json' in (getattr(response,'headers',None) or {}).get('Content-Type',''):
         return json.load(response)
-    fn={'name':'','arguments':''}
+    tool_calls_map={}
     message={'content':''}
     reasoning=''
     usage={}
@@ -35,6 +35,19 @@ def collect(response,check,publish,publish_reasoning=None,on_metrics=None,starte
     t0=started if started is not None else time.monotonic()
     first=None
     chunks=0
+    def _build_calls():
+        calls=[]
+        for idx in sorted(tool_calls_map):
+            tc=tool_calls_map[idx]
+            item={'type':'function','function':dict(tc['function'])}
+            if tc.get('id'):
+                item['id']=tc['id']
+            calls.append(item)
+        return calls
+    def _latest_fn():
+        if not tool_calls_map:
+            return {'name':'','arguments':''}
+        return tool_calls_map[max(tool_calls_map)]['function']
     try:
         for line in response:
             check()
@@ -63,10 +76,17 @@ def collect(response,check,publish,publish_reasoning=None,on_metrics=None,starte
             if isinstance(thought,str) and thought:
                 reasoning+=thought
             for part_tc in tool_deltas:
-                if part_tc.get('index',0)!=0:
-                    raise ValueError('多个并行工具调用已拒绝')
-                for key in fn:
-                    fn[key]+=(part_tc.get('function') or {}).get(key) or ''
+                idx=part_tc.get('index',0)
+                if type(idx) is not int or idx<0 or idx>=32:
+                    raise ValueError('工具调用索引越界')
+                entry=tool_calls_map.setdefault(idx,{'id':'','function':{'name':'','arguments':''}})
+                if part_tc.get('id') and not entry['id']:
+                    entry['id']=str(part_tc['id'])
+                fn_delta=part_tc.get('function') or {}
+                for key in ('name','arguments'):
+                    entry['function'][key]+=fn_delta.get(key) or ''
+            fn=_latest_fn()
+            total_arg_chars=sum(len(tc['function']['arguments']) for tc in tool_calls_map.values())
             if part or (isinstance(thought,str) and thought) or has_tool_delta:
                 now=time.monotonic()
                 if first is None:
@@ -74,6 +94,18 @@ def collect(response,check,publish,publish_reasoning=None,on_metrics=None,starte
                     if on_metrics:
                         on_metrics(max(0,round((now-t0)*1000)),None)
                 chunks+=1
+                if on_progress:
+                    kind='tool_args' if (has_tool_delta or fn['name'].strip()) else ('content' if (part or message['content']) else 'reasoning')
+                    on_progress(dict(
+                        kind=kind,
+                        reasoning_chars=len(reasoning),
+                        reasoning_summary_chars=min(len(reasoning),5000),
+                        output_chars=len(message['content'])+total_arg_chars,
+                        tool_name=fn['name'].strip(),
+                        tool_arg_chars=total_arg_chars,
+                        stream_deltas=chunks,
+                        now=now,
+                    ))
             now_pub=time.monotonic()
             if now_pub-last>.08:
                 publish((fn['name']+' '+fn['arguments'] if fn['name'] else message['content'])[-5000:])
@@ -85,8 +117,8 @@ def collect(response,check,publish,publish_reasoning=None,on_metrics=None,starte
     except (json.JSONDecodeError,OSError) as exc:
         if reasoning:
             message['reasoning_content']=reasoning
-        if fn['name']:
-            message['tool_calls']=[dict(function=fn)]
+        if tool_calls_map:
+            message['tool_calls']=_build_calls()
         partial=dict(choices=[dict(message=message,finish_reason=finish)],usage=usage)
         if timings:
             partial['timings']=timings
@@ -95,8 +127,8 @@ def collect(response,check,publish,publish_reasoning=None,on_metrics=None,starte
         message['reasoning_content']=reasoning
         if publish_reasoning:
             publish_reasoning(reasoning[-5000:])
-    if fn['name']:
-        message['tool_calls']=[dict(function=fn)]
+    if tool_calls_map:
+        message['tool_calls']=_build_calls()
     partial=dict(choices=[dict(message=message,finish_reason=finish)],usage=usage)
     if timings:
         partial['timings']=timings
@@ -114,7 +146,7 @@ def collect(response,check,publish,publish_reasoning=None,on_metrics=None,starte
         raise TruncatedOutputError('输出达到长度上限，未执行',kind='length',partial_result=partial)
     if finish not in ('stop','tool_calls'):
         raise StreamInterruptedError('工具流不完整，未执行',kind='stream',partial_result=partial)
-    if fn['arguments'] and not fn['name'].strip():
+    if any(tc['function']['arguments'] and not tc['function']['name'].strip() for tc in tool_calls_map.values()):
         raise StreamInterruptedError('工具调用缺少名称，未执行',kind='stream',partial_result=partial)
     return partial
 

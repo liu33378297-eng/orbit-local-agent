@@ -12,7 +12,8 @@ import shutil
 import tempfile
 
 LIMIT=4*1024*1024
-NAMES=('read_file','write_file','replace_text','apply_patch','search_files','git_status','git_diff')
+NAMES=('read_file','write_file','replace_text','apply_patch','search_files','list_dir','git_status','git_diff')
+_IGNORED_DIRS={'.git','node_modules','__pycache__','.venv','.pytest_cache','.mypy_cache'}
 
 def digest(data):
     return hashlib.sha256(data).hexdigest() if data is not None else 'missing'
@@ -76,6 +77,73 @@ class Files:
             raise ValueError('只支持项目内普通文件')
         return dest
 
+    def dir_path(self,name=''):
+        raw=(name or '').strip()
+        if not raw or raw in ('.','./','.\\'):
+            return self.root
+        p=Path(raw)
+        if not p.parts or p.anchor or any(x in ('..','.') or x.lower()=='.git' or
+                (os.path.isreserved(x) if hasattr(os.path,'isreserved') else Path(x).is_reserved() or ':' in x or x.endswith((' ','.'))) or '~' in x for x in p.parts):
+            raise ValueError('请使用项目内的普通相对目录路径')
+        dest=self.root
+        for part in p.parts:
+            dest=dest/part
+            if dest.is_symlink() or (hasattr(dest,'is_junction') and dest.is_junction()):
+                raise ValueError('禁止链接和联接点')
+        if not dest.resolve().is_relative_to(self.root) or not dest.exists() or not dest.is_dir():
+            raise ValueError('目录不存在或不是普通目录')
+        return dest
+
+    def list_dir(self,path='',depth=2,limit=200):
+        if self.policy.get('files')=='off':
+            raise PermissionError('项目文件访问已关闭')
+        if type(depth) is not int or not 1<=depth<=3:
+            raise ValueError('list_dir.depth 必须在 1 到 3 之间')
+        target=self.dir_path(path)
+        items=[]
+        truncated=False
+        def walk(cur,cur_depth):
+            nonlocal truncated
+            try:
+                children=sorted(cur.iterdir(),key=lambda p:(not p.is_dir(),p.name.casefold()))
+            except OSError:
+                return
+            for child in children:
+                if child.name.lower() in _IGNORED_DIRS:
+                    continue
+                if child.is_symlink() or (hasattr(child,'is_junction') and child.is_junction()):
+                    continue
+                try:
+                    if not child.resolve().is_relative_to(self.root):
+                        continue
+                    rel=child.relative_to(self.root).as_posix()
+                    is_dir=child.is_dir()
+                    if not is_dir and not child.is_file():
+                        continue
+                except OSError:
+                    continue
+                if len(items)>=limit:
+                    truncated=True
+                    return
+                if is_dir:
+                    items.append(rel+'/')
+                    if cur_depth<depth:
+                        walk(child,cur_depth+1)
+                        if truncated:
+                            return
+                else:
+                    try:
+                        size=child.stat().st_size
+                    except OSError:
+                        size=0
+                    items.append(f'{rel} ({size} B)')
+        walk(target,1)
+        if not items:
+            return '(空目录)'
+        if truncated:
+            items.append(f'… 仅展示前 {limit} 项，请指定子目录 path 缩小范围')
+        return '\n'.join(items)
+
     def raw(self,name):
         p=self.path(name)
         if not p.exists():
@@ -87,6 +155,15 @@ class Files:
             raise ValueError('不支持二进制文件')
         data.decode('utf-8-sig')
         return data
+
+    def fingerprint(self,name):
+        if self.policy.get('files')=='off':
+            raise PermissionError('项目文件访问已关闭')
+        dest=self.path(name)
+        raw=self.raw(name)
+        if raw is None:
+            return None
+        return dict(path=dest.relative_to(self.root).as_posix(),version=digest(raw))
 
     def search(self,name='',query=''):
         hits=[]
@@ -226,6 +303,8 @@ class Files:
             raise PermissionError('项目文件访问已关闭')
         if op=='search_files':
             return '\n'.join(self.search(args.get('name',''),args.get('query','')))
+        if op=='list_dir':
+            return self.list_dir(args.get('path',''),args.get('depth',2))
         if op.startswith('git_'):
             if not self.policy['git']:
                 raise PermissionError('请先在权限中信任此仓库并启用 Git')
@@ -234,7 +313,7 @@ class Files:
             from orbit_tools import local_file
             self.path(args['path'])
             return local_file(args['path'],start=args.get('start',1),lines=args.get('lines',160))
-        if self.policy['files']!='confirm':
+        if self.policy['files'] not in ('confirm','review'):
             raise PermissionError('项目文件为只读')
         if op in ('stage','unstage','commit','new_branch','switch_branch'):
             return self.git(op,args,approve)
