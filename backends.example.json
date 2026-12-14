@@ -1,0 +1,22 @@
+[
+  {
+    "name": "vLLM / WSL",
+    "url": "http://127.0.0.1:8000/v1",
+    "model": "local",
+    "ctx": 4096,
+    "launch": ["C:\\Windows\\System32\\wsl.exe","-d","Recovered-Linux","--exec","/opt/vllm/bin/vllm","serve","/models/your-model","--served-model-name","local","--host","127.0.0.1","--port","8000"]
+  },
+  {
+    "name": "SGLang / WSL",
+    "url": "http://127.0.0.1:30000/v1",
+    "model": "local",
+    "ctx": 4096,
+    "launch": ["C:\\Windows\\System32\\wsl.exe","-d","Recovered-Linux","--exec","/opt/sglang/bin/python","-m","sglang.launch_server","--model-path","/models/your-model","--served-model-name","local","--host","127.0.0.1","--port","30000"]
+  },
+  {
+    "name": "LM Studio / Granite",
+    "url": "http://127.0.0.1:1234/v1",
+    "model": "granite-4.2-8b-uncensored",
+    "ctx": 4096
+  }
+]

@@ -1,0 +1,30 @@
+__pycache__/
+*.log
+data/
+engines/
+mcp.json
+backends.json
+workspace/
+
+# Python
+*.pyc
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+
+# Models
+*.gguf
+*.safetensors
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Release artifacts
+release-preview/
+
+# Temporary files
+*.tmp
+*.bak
