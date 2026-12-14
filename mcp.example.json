@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "demo": {
+      "enabled": false,
+      "transport": "stdio",
+      "command": "C:/tools/demo.exe",
+      "args": [],
+      "cwd": "C:/tools",
+      "env": {
+        "DEMO_MODE": "local"
+      },
+      "envRefs": {
+        "DEMO_TOKEN": "ORBIT_DEMO_TOKEN"
+      }
+    }
+  }
+}
